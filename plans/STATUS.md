@@ -1,132 +1,132 @@
 # plone.typesense — Implementation Status
 
-_Last updated: 2026-03-16_
+_Last verified: 2026-07-27, branch `refac1` @ `9d06213`_
 
-## Phase 0: Critical Bug Fixes — "Make it actually work"
+> **How this file is maintained.** Every claim below was verified by running code,
+> not by reading a plan. If you change something, re-run the suites named in
+> [Evidence](#evidence) and update this file in the same commit. The previous
+> version of this document claimed Phases 0–4 "COMPLETE" and "441 tests passing";
+> none of that was true, because commit `b7ba5f9` ("Simplify codebase back to
+> alpha baseline") reverted the implementation but left the plan docs and tests
+> behind. Do not mark anything DONE here without a passing test.
 
-**Status: COMPLETE**
+## One-line summary
 
-All 16 tasks implemented, 20 new tests added and passing, 28 existing tests still passing.
-
-| # | Task | Status | Files Changed |
-|---|------|--------|---------------|
-| 0.1 | Fix `check_perms` — remove hardcoded `False` | DONE | `manager.py` |
-| 0.2 | Fix fallback to use restricted search when `check_perms=True` | DONE | `manager.py` (fixed by 0.1) |
-| 0.3 | Implement `unindex()` — queue delete action | DONE | `queueprocessor.py` |
-| 0.4 | Add "delete" branch to `commit_ts()` + `ts_delete()` method | DONE | `queueprocessor.py` |
-| 0.5 | Fix `delete()` filter syntax | DONE | `global_utilities/typesense.py` |
-| 0.6 | Fix `json.dumps()` — pass dicts, not strings | DONE | `global_utilities/typesense.py` |
-| 0.7 | Fix reindex view: remove `self.index()`, fix double-indexing | DONE | `views/typesense_reindex_collection.py` |
-| 0.8 | Fix `TypesenseResult.__getitem__` slice: `.end` → `.stop` | DONE | `result.py` |
-| 0.9 | Fix brain highlighting: attribute assignment | DONE | `result.py` |
-| 0.10 | Fix `TypesenseError` to inherit `Exception` | DONE | `global_utilities/typesense.py` |
-| 0.11 | Fix `log.info(f"object: {object}")` → `obj` | DONE | `global_utilities/typesense.py` |
-| 0.12 | Enable bulk import via `documents.import_()` | DONE | `global_utilities/typesense.py` |
-| 0.13 | Extract `HTMLStripper` to module-level | DONE | `indexes.py` |
-| 0.14 | Replace `print()`/`pprint()` with logging | DONE | `manager.py`, `queueprocessor.py`, `result.py`, `patches/__init__.py`, `subscribers/index_in_typesense.py` |
-| 0.15 | Consolidate `MockIndex` to single location | DONE | `query.py` (canonical), `queueprocessor.py` (imports) |
-| 0.16 | Add tests for all critical fixes | DONE | `tests/test_indexing_pipeline.py` (new, 20 tests) |
+The **write path works** (create/edit content → document in Typesense). The
+**read path has never run** — the catalog patches are not loaded, and the query
+layer is still Elasticsearch code that does not import. Treat this as a
+pre-alpha spike, not an alpha.
 
 ---
 
-## Phase 1: Catalog Lifecycle — "Keep Typesense in sync"
+## Evidence
 
-**Status: COMPLETE**
+| Suite | Command | Result |
+|---|---|---|
+| End-to-end (new) | `pytest src/plone/typesense/tests/test_end_to_end_indexing.py` | **7 passed, 6 failed, 2 skipped** |
+| Existing package suite | `pytest src/plone/typesense/tests/` | **247 failed, 169 passed**, 5 modules fail to collect |
+| Top-level suite | `pytest tests/` | **fails at import** — `conftest.py` imports `FUNCTIONAL_TESTING`, `testing.py` defines `PLONE_TYPESENSE_FUNCTIONAL_TESTING` |
 
-All 8 tasks implemented, 45 new tests added and passing.
-
-| # | Task | Status | Files Changed |
-|---|------|--------|---------------|
-| 1.1 | Event subscribers for content lifecycle (create/modify/delete/move/copy/workflow) | DONE | `subscribers/index_in_typesense.py`, `subscribers/configure.zcml` |
-| 1.2 | `IReindexActive` marker interface | DONE | `interfaces.py` |
-| 1.3 | Patch `uncatalog_object` — queue TS delete on object removal | DONE | `patches/__init__.py`, `patches/configure.zcml` |
-| 1.4 | Patch `manage_catalogRebuild` — clear TS + rebuild | DONE | `patches/__init__.py`, `patches/configure.zcml` |
-| 1.5 | Patch `manage_catalogClear` — clear TS collection | DONE | `patches/__init__.py`, `patches/configure.zcml` |
-| 1.6 | `IAdditionalIndexDataProvider` interface + adapter lookup | DONE | `interfaces.py`, `queueprocessor.py` |
-| 1.7 | Rewrite reindex view with CSRF protection + progress | DONE | `views/typesense_reindex_collection.py`, `views/configure.zcml`, `views/typesense_reindex_collection.pt` |
-| 1.8 | Tests for patches, subscriber, reindex | DONE | `tests/test_catalog_lifecycle.py` (new, 45 tests) |
+The end-to-end suite (`tests/test_end_to_end_indexing.py` + `tests/fake_typesense.py`)
+drives a real Plone site against a real HTTP server speaking the Typesense wire
+protocol, and asserts on what Plone actually sends. It is the source of truth for
+the table below.
 
 ---
 
-## Phase 2: Search Feature Parity & Maintenance Views
+## Verified behaviour
 
-**Status: COMPLETE**
-
-| # | Task | Status | Files |
-|---|------|--------|-------|
-| 2.1 | Synchronize view (UID comparison, index missing, delete orphans) | DONE | `views/` |
-| 2.2 | Convert catalog view | DONE | `views/` |
-| 2.3 | Negation query support | DONE | `indexes.py`, `query.py` |
-| 2.4 | Phrase matching / boost for ZCTextIndex | DONE | `indexes.py` |
-| 2.5 | Custom search view | DONE | `browser/` |
-| 2.6 | Faceted search / aggregations API | DONE | `manager.py`, `result.py` |
-| 2.7 | Data sync indicator in control panel | DONE | `controlpanels/` |
-| 2.8 | Configurable highlighting | DONE | `controlpanels/`, `manager.py` |
-| 2.9 | Permission filtering + search tests | DONE | `tests/` |
-
----
-
-## Phase 3: Schema Management & REST API
-
-**Status: COMPLETE**
-
-| # | Task | Status | Files |
-|---|------|--------|-------|
-| 3.1 | MappingAdapter — auto-generate schema from catalog | DONE | `mapping.py` |
-| 3.2 | `IMappingProvider` interface | DONE | `interfaces.py` |
-| 3.3 | `convert_catalog_to_typesense()` | DONE | `manager.py` / `mapping.py` |
-| 3.4 | Schema diff detection | DONE | `controlpanels/` |
-| 3.5 | Typesense info REST endpoint | DONE | `services/` |
-| 3.6 | Convert/rebuild/synchronize REST actions | DONE | `services/` |
-| 3.7 | TypesenseFilterBuilder class | DONE | `filters.py` |
-| 3.8 | Connection resilience (multi-node, retries, env-var fallback) | DONE | `global_utilities/typesense.py` |
-| 3.9 | Tests for schema, REST, filter builder | DONE | `tests/` |
+| Behaviour | Status |
+|---|---|
+| Create content → document appears in Typesense | ✅ works |
+| Document keyed by Plone UUID | ✅ works |
+| Edit content → document updated | ✅ works |
+| Upload file → indexed at all | ✅ works |
+| `text/plain` file **content** reaches Typesense | ✅ works |
+| `SearchableText` can be dropped from `portal_catalog` | ✅ works |
+| Content still indexes after dropping it | ✅ works |
+| Delete content → document removed | ❌ orphan left in Typesense |
+| `SearchableText` reaches Typesense after catalog drop | ❌ full text stored nowhere |
+| `portal_catalog.searchResults()` queries Typesense | ❌ never issues a search |
+| `CatalogTool` is patched | ❌ not patched at all |
+| `ts_only_indexes` is populated | ❌ resolves to `set()` |
+| PDF / DOCX text content | ⚠️ needs `portal_transforms` binaries; no fallback wired |
 
 ---
 
-## Phase 4: Upgrades, Installation & Release
+## Root cause of most of it
 
-**Status: COMPLETE**
+`utils.py:15` calls `registry.forInterface(ITypesenseControlpanel, check=False)`
+**without `prefix=`**. The registry data is correct; the accessor reads the wrong
+keys, so every setting read through `get_settings()` returns `None`:
 
-| # | Task | Status | Files |
-|---|------|--------|-------|
-| 4.1 | Post-install handler | DONE | `setuphandlers.py` |
-| 4.2 | Uninstall handler | DONE | `setuphandlers.py` |
-| 4.3 | GenericSetup upgrade steps | DONE | `upgrades.py` |
-| 4.4 | Profile versioning | DONE | `profiles/default/metadata.xml` |
-| 4.5 | CHANGES.rst | DONE | `CHANGES.rst` |
-| 4.6 | CI/CD pipeline | DONE | `.github/workflows/` |
-| 4.7 | PyPI packaging verification | DONE | `pyproject.toml` |
+```text
+forInterface(no prefix).ts_only_indexes   = None
+forInterface(prefix=...).ts_only_indexes  = ['Title', 'Description', 'SearchableText']
+```
 
----
-
-## Refactoring Cleanup (Sprints 1–4)
-
-**Status: COMPLETE**
-
-Full Elasticsearch-to-Typesense refactoring and dead code removal. 441 tests passing, zero ES references, zero TODOs in production code (except one low-priority note in controlpanel.py:285), zero print() in production code.
-
-| Sprint | Scope | Status |
-|--------|-------|--------|
-| Sprint 1 | Remove QueryAssembler, get_query() methods, getIndex aliases | DONE |
-| Sprint 2 | Remove dict path fallback, create_mapping(), extract() methods | DONE |
-| Sprint 3 | Remove backward-compat aliases, dead imports, unused helpers | DONE |
-| Sprint 4 | Final audit, STATUS.md update, release preparation | DONE |
-| Sprint 5 | Dependency hardening, v1.0a2 release prep | DONE |
-| Sprint 6 | Fix admin views, plone.restapi dependency, catalog search bypass | DONE |
-| Sprint 7 | Fix search fallback bug, test isolation, remove legacy build files | DONE |
+This alone breaks the two headline features — Typesense-only indexes, and the
+gate that decides whether a query goes to Typesense at all.
 
 ---
 
-## Phase 5: Advanced Features (Post-release)
+## Module state
 
-**Status: PARTIALLY COMPLETE**
+| Module | State |
+|---|---|
+| `queueprocessor.py` | Indexing works. `unindex()` is a `print` stub; `commit_ts()` has no delete branch; `pprint`/`print` of full payloads in the hot path |
+| `global_utilities/typesense.py` | Connect / create collection / alias / upsert work. `delete()` filter syntax malformed; `TypesenseError(BaseException)`; `test_connection()` uses exception classes removed in `typesense` 2.x |
+| `manager.py` | References `self.active` and `self.raise_search_exception` — neither exists. `get_record_by_path()` is dead ES code |
+| `result.py` | Still Elasticsearch: ES response shape, non-existent `manager._search()`, `key.end`, `brain["…"] =`, undefined `highlight_threshold` |
+| `indexes.py` | Value extraction works. `get_query()` still emits Elasticsearch query DSL |
+| `query.py` | **Does not import** — `getIndex` (is `get_index`), `IQueryAssembler` missing |
+| `mapping.py` | **Does not import** — `IMappingAdapter` / `IMappingProvider` missing |
+| `interfaces.py` | Missing `IQueryAssembler`, `IMappingAdapter`, `IMappingProvider`, `IReindexActive` |
+| `patches/__init__.py` | Written, plausible — **never loaded**, `.patches` not included in ZCML |
+| `services/typesense.py` | Written — **never loaded**, `.services` not included in ZCML |
+| `subscribers/index_in_typesense.py` | `print()` stub |
+| `blob_extraction.py` | Complete and never called by anything |
+| `filters.py` | `TypesenseFilterBuilder` complete and never used |
+| `synonyms.py` | Complete, never called, no control-panel field |
+| `scoped_search.py` | Complete; its view is not registered |
+| `views/` | Only `typesense-reindex-collection` registered — and it passes Plone objects where dicts are expected, double-indexes each batch, calls `self.index()`, and is `zope2.View` (any user can trigger a full reindex). `sync`, `convert`, `scoped_search_key` **not registered** — the URLs in README.md 404 |
+| `browser/search.py` | Not registered |
+| `setuphandlers.py` | `post_install` / `uninstall` are empty stubs |
+| `upgrades.py` | Functions exist, **no `upgradeStep` registered**; `metadata.xml` is version 1000 while `upgrade_to_2` implies 2 |
+| `src/plone/__init__.py` | Legacy `declare_namespace` — **package cannot be imported after `uv pip install -e .`** |
 
-| # | Task | Priority | Status |
-|---|------|----------|--------|
-| 5.1 | Async queue support (Redis/RQ) | LOW | TODO |
-| 5.2 | Blob text extraction (PDF/DOCX) | MEDIUM | DONE |
-| 5.3 | Patch `moveObjectsByDelta` | LOW | DONE |
-| 5.4 | Scoped API tokens | LOW | DONE |
-| 5.5 | Synonym support | LOW | DONE |
-| 5.6 | Semantic/vector search | LOW | TODO |
+---
+
+## Parity with collective.elasticsearch
+
+The architecture is a faithful copy of it and is the right model: `IndexProcessor`
+as an `IIndexQueueProcessor` utility, monkey-patched `CatalogTool`, a
+`QueryAssembler` adapter, a `BrainFactory` returning real ZODB brains by path
+(metadata stays in the ZODB catalog, only indexes move out), `MappingAdapter`,
+and convert/rebuild/sync views.
+
+The port stopped at the connector boundary. Indexing was ported; **querying was
+not**. Where collective.elasticsearch is a closed loop, this is a write-only
+pipeline with the read half unported and unwired.
+
+| Area | c.elasticsearch | plone.typesense (verified) |
+|---|---|---|
+| Catalog search patches | ✅ | ⚠️ written, not loaded |
+| Lifecycle patches (rebuild/clear/uncatalog/move) | ✅ | ⚠️ written, not loaded |
+| Event subscribers | ✅ | ❌ stub |
+| Delete / unindex | ✅ | ❌ |
+| Query assembly | ✅ | ❌ ES DSL, does not import |
+| Result / brain mapping | ✅ | ❌ ES response shape |
+| Schema from catalog | ✅ | ⚠️ written, does not import |
+| Sync / convert views | ✅ | ⚠️ written, not registered |
+| REST API | ✅ | ⚠️ written, not registered |
+| Engine-only indexes | ✅ | ❌ `ts_only_indexes` empty |
+| Binary file indexing | ✅ | ⚠️ delegated to Plone; no fallback |
+| Async queue (Redis/RQ) | ✅ | ❌ |
+| Upgrade steps | ✅ | ⚠️ not registered |
+
+---
+
+## Where to go next
+
+See **[NEXT-STEPS.md](NEXT-STEPS.md)** for the ordered work plan.

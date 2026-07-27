@@ -8,25 +8,42 @@ from plone.typesense.controlpanels.typesense_controlpanel.controlpanel import (
 )
 
 
+#: The prefix the control panel records are registered under.  It has to be
+#: passed to ``forInterface``, otherwise the accessor looks up unprefixed keys,
+#: finds nothing, and every setting silently reads as ``None``.
+REGISTRY_PREFIX = "plone.typesense.typesense_controlpanel"
+
+#: Used when the registry cannot be read at all (no site, add-on not installed
+#: yet).  Kept in sync with the ``ts_only_indexes`` default in the control panel
+#: schema.
+DEFAULT_TS_ONLY_INDEXES = frozenset({"Title", "Description", "SearchableText"})
+
+
 def get_settings():
     """Return ITypesenseControlpanel values."""
     registry = getUtility(IRegistry)
     try:
-        settings = registry.forInterface(ITypesenseControlpanel, check=False)
+        settings = registry.forInterface(
+            ITypesenseControlpanel, check=False, prefix=REGISTRY_PREFIX
+        )
     except Exception:  # noQA
         settings = None
     return settings
 
 
-def get_ts_only_indexes():
-    """
+def get_ts_only_indexes() -> set:
+    """Names of the indexes that live in Typesense but not in portal_catalog.
+
+    Always a ``set`` — callers do set arithmetic on the result.
     """
     settings = get_settings()
     try:
         indexes = settings.ts_only_indexes
-        return set(indexes) if indexes else set()
     except (KeyError, AttributeError):
-        return ["Title", "Description", "SearchableText"]
+        return set(DEFAULT_TS_ONLY_INDEXES)
+    if indexes is None:
+        return set(DEFAULT_TS_ONLY_INDEXES)
+    return set(indexes)
 
 
 def get_brain_from_path(zcatalog: ZCatalog, path: str) -> AbstractCatalogBrain:

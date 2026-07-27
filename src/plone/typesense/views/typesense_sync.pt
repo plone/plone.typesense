@@ -13,8 +13,14 @@
   <metal:content-core fill-slot="content-core">
   <metal:block define-macro="content-core">
 
+    <div class="portalMessage error"
+         tal:condition="view/error|nothing">
+      <strong i18n:translate="">Operation failed</strong>
+      <span tal:content="view/error">error</span>
+    </div>
+
     <tal:results tal:condition="view/sync_results|nothing">
-      <div class="portalMessage informationMessage"
+      <div class="portalMessage info"
            tal:define="results view/sync_results">
         <strong i18n:translate="">Synchronization complete</strong>
         <table class="listing">

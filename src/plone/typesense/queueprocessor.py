@@ -20,6 +20,16 @@ from plone.typesense.utils import get_ts_only_indexes
 #: pure weight in every document.
 GENERATED_SCHEMA_PREFIX = "plone.dexterity.schema.generated."
 
+#: The Plone site root has a UID like anything else, but it is indexed under
+#: this id instead. Anything comparing Plone's ids with Typesense's has to use
+#: the same convention or the site root looks permanently out of sync.
+PORTAL_DOCUMENT_ID = "/"
+
+
+def document_id(portal_type, uid):
+    """The Typesense document id for a catalogued object."""
+    return PORTAL_DOCUMENT_ID if portal_type == "Plone Site" else uid
+
 
 def _trim_object_provides(values):
     """Drop the per-site generated schema interfaces from object_provides.
@@ -232,7 +242,7 @@ class IndexProcessor:
         # return IReindexActive.providedBy(getRequest())
 
     def _uuid_path(self, obj):
-        uuid = api.content.get_uuid(obj) if obj.portal_type != "Plone Site" else "/"
+        uuid = document_id(obj.portal_type, api.content.get_uuid(obj))
         path = "/".join(obj.getPhysicalPath())
         return uuid, path
 

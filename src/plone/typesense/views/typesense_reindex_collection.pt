@@ -7,27 +7,55 @@
 <body>
 
   <metal:custom_title fill-slot="content-title">
-    <h1 tal:replace="structure context/@@title" />
-
-    <!-- @@title view template: -->
-    <!--
-    <h1 tal:define="title context/Title" tal:condition="title" tal:content="title">
-      Title or id
-    </h1>
-    -->
-
+    <h1 i18n:translate="">Reindex the Typesense collection</h1>
   </metal:custom_title>
-
-  <metal:custom_description fill-slot="content-description">
-    <p tal:replace="structure context/@@description" />
-  </metal:custom_description>
 
   <metal:content-core fill-slot="content-core">
   <metal:block define-macro="content-core">
 
-    <h2>Main content</h2>
-    <!--<div tal:replace="view/my_custom_view_method" />-->
-    <!--<div tal:replace="context/my_custom_field" />-->
+    <div class="portalMessage error"
+         tal:condition="view/error|nothing">
+      <strong i18n:translate="">Reindex failed</strong>
+      <span tal:content="view/error">error</span>
+    </div>
+
+    <tal:results tal:condition="view/reindex_results|nothing">
+      <div class="portalMessage info"
+           tal:define="results view/reindex_results">
+        <strong i18n:translate="">Reindex complete</strong>
+        <table class="listing">
+          <tr>
+            <th i18n:translate="">Collection</th>
+            <td tal:content="results/collection_name">content</td>
+          </tr>
+          <tr>
+            <th i18n:translate="">Catalogued objects</th>
+            <td tal:content="results/catalog_count">0</td>
+          </tr>
+          <tr>
+            <th i18n:translate="">Documents indexed</th>
+            <td tal:content="results/indexed">0</td>
+          </tr>
+        </table>
+      </div>
+    </tal:results>
+
+    <p i18n:translate="">
+      Sends every catalogued object to Typesense again. Existing documents are
+      replaced; documents for content that no longer exists are left alone —
+      use Synchronize or Convert to remove those.
+    </p>
+
+    <form method="POST"
+          tal:attributes="action string:${context/absolute_url}/@@typesense-reindex-collection">
+      <input type="hidden"
+             name="_authenticator"
+             tal:attributes="value context/@@authenticator/token" />
+      <input type="submit"
+             class="context"
+             value="Reindex"
+             i18n:attributes="value" />
+    </form>
 
   </metal:block>
   </metal:content-core>

@@ -1,0 +1,373 @@
+"""A minimal in-process Typesense-protocol server for integration tests.
+
+This implements the subset of the Typesense HTTP API that
+``plone.typesense`` talks to, and records every request it receives so
+tests can assert on exactly what Plone sent over the wire.
+
+It is deliberately a real HTTP server rather than a mock object: it
+exercises the actual ``typesense`` Python client, its URL construction,
+its JSON encoding and its error handling, which is where several
+integration bugs live.
+
+Usage::
+
+    server = FakeTypesenseServer()
+    server.start()
+    ...
+    server.stop()
+
+``server.documents`` maps collection name -> {doc id: document}.
+``server.requests`` is the ordered list of ``(method, path, body)``.
+"""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer
+from urllib.parse import parse_qs
+from urllib.parse import urlparse
+
+
+class _Handler(BaseHTTPRequestHandler):
+    """Route Typesense API calls to the owning FakeTypesenseServer."""
+
+    protocol_version = "HTTP/1.1"
+
+    # Silence per-request logging to stderr during test runs.
+    def log_message(self, format, *args):  # noqa: A002
+        pass
+
+    @property
+    def state(self):
+        return self.server.state
+
+    def _read_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return None
+        return self.rfile.read(length).decode("utf-8")
+
+    def _send(self, status, payload, raw=False):
+        body = payload if raw else json.dumps(payload)
+        body = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _dispatch(self, method):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        params = parse_qs(parsed.query)
+        body = self._read_body()
+        self.state.record(method, path, body, params)
+        try:
+            status, payload, raw = self.state.handle(method, path, body, params)
+        except Exception as exc:  # pragma: no cover - defensive
+            self._send(500, {"message": f"fake server error: {exc}"})
+            return
+        self._send(status, payload, raw=raw)
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_PUT(self):
+        self._dispatch("PUT")
+
+    def do_PATCH(self):
+        self._dispatch("PATCH")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
+
+class FakeTypesenseServer:
+    """An in-process Typesense-compatible HTTP server."""
+
+    def __init__(self, host="127.0.0.1", port=0, api_key="test-key"):
+        self.host = host
+        self._requested_port = port
+        self.api_key = api_key
+        self.collections = {}  # name -> schema dict
+        self.documents = {}  # collection name -> {id: doc}
+        self.aliases = {}  # alias name -> collection name
+        self.requests = []  # (method, path, parsed body, query params)
+        self._httpd = None
+        self._thread = None
+
+    # -- lifecycle ----------------------------------------------------
+
+    def start(self):
+        self._httpd = ThreadingHTTPServer((self.host, self._requested_port), _Handler)
+        self._httpd.state = self
+        self.port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self):
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def reset(self):
+        """Forget all state, keeping the server running."""
+        self.collections.clear()
+        self.documents.clear()
+        self.aliases.clear()
+        self.requests.clear()
+
+    # -- introspection helpers used by tests --------------------------
+
+    def record(self, method, path, body, params):
+        try:
+            parsed_body = json.loads(body) if body else None
+        except ValueError:
+            parsed_body = body
+        self.requests.append((method, path, parsed_body, params))
+
+    def resolve(self, name):
+        """Resolve an alias to its backing collection name."""
+        return self.aliases.get(name, name)
+
+    def all_documents(self):
+        """Return every stored document across all collections."""
+        docs = []
+        for collection_docs in self.documents.values():
+            docs.extend(collection_docs.values())
+        return docs
+
+    def document_by_id(self, doc_id):
+        for collection_docs in self.documents.values():
+            if doc_id in collection_docs:
+                return collection_docs[doc_id]
+        return None
+
+    def paths_for(self, method):
+        return [path for m, path, _body, _params in self.requests if m == method]
+
+    # -- request handling ---------------------------------------------
+
+    def handle(self, method, path, body, params):
+        """Return (status, payload, raw) for a Typesense API request."""
+        segments = [s for s in path.split("/") if s]
+
+        if segments == ["health"]:
+            return 200, {"ok": True}, False
+
+        if segments == ["debug"]:
+            return 200, {"version": "fake"}, False
+
+        if segments[:1] == ["aliases"]:
+            return self._handle_alias(method, segments, body)
+
+        if segments[:1] == ["collections"]:
+            return self._handle_collection(method, segments, body, params)
+
+        return 404, {"message": f"Not Found: {path}"}, False
+
+    def _handle_alias(self, method, segments, body):
+        if len(segments) == 1:
+            aliases = [
+                {"name": name, "collection_name": target}
+                for name, target in self.aliases.items()
+            ]
+            return 200, {"aliases": aliases}, False
+
+        name = segments[1]
+        if method == "PUT":
+            payload = json.loads(body)
+            self.aliases[name] = payload["collection_name"]
+            return 200, {"name": name, **payload}, False
+        if method == "GET":
+            if name not in self.aliases:
+                return 404, {"message": "Not Found"}, False
+            return (
+                200,
+                {"name": name, "collection_name": self.aliases[name]},
+                False,
+            )
+        if method == "DELETE":
+            target = self.aliases.pop(name, None)
+            return 200, {"name": name, "collection_name": target}, False
+        return 405, {"message": "Method Not Allowed"}, False
+
+    def _handle_collection(self, method, segments, body, params):
+        # /collections
+        if len(segments) == 1:
+            if method == "GET":
+                return 200, list(self.collections.values()), False
+            if method == "POST":
+                schema = json.loads(body)
+                name = schema["name"]
+                self.collections[name] = schema
+                self.documents.setdefault(name, {})
+                return 201, schema, False
+            return 405, {"message": "Method Not Allowed"}, False
+
+        name = self.resolve(segments[1])
+
+        # /collections/{name}
+        if len(segments) == 2:
+            if method == "GET":
+                if name not in self.collections:
+                    return 404, {"message": "Not Found"}, False
+                schema = dict(self.collections[name])
+                schema["num_documents"] = len(self.documents.get(name, {}))
+                return 200, schema, False
+            if method == "DELETE":
+                schema = self.collections.pop(name, None)
+                self.documents.pop(name, None)
+                if schema is None:
+                    return 404, {"message": "Not Found"}, False
+                return 200, schema, False
+            return 405, {"message": "Method Not Allowed"}, False
+
+        # /collections/{name}/documents...
+        if segments[2] != "documents":
+            return 404, {"message": "Not Found"}, False
+
+        if name not in self.collections:
+            return 404, {"message": "Not Found"}, False
+
+        store = self.documents.setdefault(name, {})
+
+        # /collections/{name}/documents/import
+        if len(segments) == 4 and segments[3] == "import":
+            return self._handle_import(store, body)
+
+        # /collections/{name}/documents/search
+        if len(segments) == 4 and segments[3] == "search":
+            return self._handle_search(store, params)
+
+        # /collections/{name}/documents/{id}
+        if len(segments) == 4:
+            doc_id = segments[3]
+            if method == "GET":
+                if doc_id not in store:
+                    return 404, {"message": "Not Found"}, False
+                return 200, store[doc_id], False
+            if method == "DELETE":
+                doc = store.pop(doc_id, None)
+                if doc is None:
+                    return 404, {"message": "Not Found"}, False
+                return 200, doc, False
+            return 405, {"message": "Method Not Allowed"}, False
+
+        # /collections/{name}/documents
+        if len(segments) == 3:
+            if method == "POST":
+                doc = json.loads(body)
+                if not isinstance(doc, dict):
+                    return (
+                        400,
+                        {"message": "Bad JSON: expected a document object"},
+                        False,
+                    )
+                doc_id = str(doc.get("id", len(store)))
+                doc["id"] = doc_id
+                store[doc_id] = doc
+                return 201, doc, False
+            if method == "PATCH":
+                return self._handle_update(store, body, params)
+            if method == "DELETE":
+                return self._handle_delete(store, params)
+            return 405, {"message": "Method Not Allowed"}, False
+
+        return 404, {"message": "Not Found"}, False
+
+    def _handle_import(self, store, body):
+        lines = [line for line in (body or "").split("\n") if line.strip()]
+        results = []
+        for line in lines:
+            try:
+                doc = json.loads(line)
+            except ValueError as exc:
+                results.append(json.dumps({"success": False, "error": str(exc)}))
+                continue
+            doc_id = str(doc.get("id", len(store)))
+            doc["id"] = doc_id
+            store[doc_id] = doc
+            results.append(json.dumps({"success": True}))
+        return 200, "\n".join(results), True
+
+    def _handle_update(self, store, body, params):
+        filter_by = (params.get("filter_by") or [""])[0]
+        doc = json.loads(body) if body else {}
+        matched = self._filter_ids(store, filter_by)
+        for doc_id in matched:
+            store[doc_id].update(doc)
+        return 200, {"num_updated": len(matched)}, False
+
+    def _handle_delete(self, store, params):
+        filter_by = (params.get("filter_by") or [""])[0]
+        matched = self._filter_ids(store, filter_by)
+        for doc_id in matched:
+            store.pop(doc_id, None)
+        return 200, {"num_deleted": len(matched)}, False
+
+    def _filter_ids(self, store, filter_by):
+        """Understand the small subset of filter_by syntax used for ids."""
+        if not filter_by:
+            return []
+        expr = filter_by.strip()
+        if not expr.startswith("id:"):
+            return []
+        values = expr[len("id:") :].strip()
+        values = values.lstrip("=").strip()
+        if values.startswith("[") and values.endswith("]"):
+            values = values[1:-1]
+        wanted = {v.strip().strip("`'\"") for v in values.split(",") if v.strip()}
+        return [doc_id for doc_id in list(store) if doc_id in wanted]
+
+    def _handle_search(self, store, params):
+        query = (params.get("q") or ["*"])[0]
+        query_by = (params.get("query_by") or [""])[0].split(",")
+        filter_by = (params.get("filter_by") or [""])[0]
+        per_page = int((params.get("per_page") or ["250"])[0])
+        page = int((params.get("page") or ["1"])[0])
+
+        docs = list(store.values())
+
+        if filter_by.strip().startswith("id:"):
+            wanted = set(self._filter_ids(store, filter_by))
+            docs = [d for d in docs if d["id"] in wanted]
+
+        if query not in ("*", ""):
+            needle = query.lower()
+            matched = []
+            for doc in docs:
+                fields = query_by if any(query_by) else list(doc)
+                for field in fields:
+                    value = doc.get(field.strip())
+                    if isinstance(value, str) and needle in value.lower():
+                        matched.append(doc)
+                        break
+                    if isinstance(value, list) and any(
+                        isinstance(v, str) and needle in v.lower() for v in value
+                    ):
+                        matched.append(doc)
+                        break
+            docs = matched
+
+        found = len(docs)
+        start = (page - 1) * per_page
+        window = docs[start : start + per_page]
+        return (
+            200,
+            {
+                "found": found,
+                "out_of": len(store),
+                "page": page,
+                "hits": [{"document": doc, "highlights": []} for doc in window],
+            },
+            False,
+        )

@@ -76,8 +76,12 @@ behaviors = []
 services = []
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "src/plone/typesense/tests"]
 python_files = ["test_*.py"]
+# `src/plone` is a PEP 420 namespace package (no __init__.py); without this
+# pytest would import the package test modules as `typesense.tests.*` instead
+# of `plone.typesense.tests.*`.
+consider_namespace_packages = true
 
 [tool.coverage.run]
 source = ["plone.typesense"]

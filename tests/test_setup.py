@@ -1,48 +1,36 @@
 """Test plone.typesense installation."""
+
 import pytest
 
-from plone import api
-from plone.app.testing import setRoles
-from plone.app.testing import TEST_USER_ID
 
-from plone.typesense.testing import INTEGRATION_TESTING
+PACKAGE_NAME = "plone.typesense"
 
 
 class TestSetup:
     """Test installation and setup."""
 
-    layer = INTEGRATION_TESTING
-
     @pytest.fixture(autouse=True)
-    def _setup(self, integration_testing):
-        self.portal = integration_testing["portal"]
+    def _setup(self, portal):
+        self.portal = portal
 
-    def test_addon_installed(self):
+    def test_addon_installed(self, installer):
         """Test addon is installed."""
-        installer = api.portal.get_tool("portal_quickinstaller")
-        assert installer.isProductInstalled("plone.typesense")
+        assert installer.is_product_installed(PACKAGE_NAME)
 
-    def test_browserlayer(self):
+    def test_browserlayer(self, browser_layers):
         """Test browserlayer is registered."""
-        from plone.browserlayer import utils
-        # Add actual browserlayer check if you have one
-        # from plone.typesense.interfaces import IPloneTypesenseLayer
-        # assert IPloneTypesenseLayer in utils.registered_layers()
-        pass
+        from plone.typesense.interfaces import IPloneTypesenseLayer
+
+        assert IPloneTypesenseLayer in browser_layers
 
 
 class TestUninstall:
     """Test uninstallation."""
 
-    layer = INTEGRATION_TESTING
-
     @pytest.fixture(autouse=True)
-    def _setup(self, integration_testing):
-        self.portal = integration_testing["portal"]
-        setRoles(self.portal, TEST_USER_ID, ["Manager"])
-        self.installer = api.portal.get_tool("portal_quickinstaller")
-        self.installer.uninstallProducts(["plone.typesense"])
+    def _uninstalled(self, portal, installer):
+        installer.uninstall_product(PACKAGE_NAME)
 
-    def test_addon_uninstalled(self):
+    def test_addon_uninstalled(self, installer):
         """Test addon is uninstalled."""
-        assert not self.installer.isProductInstalled("plone.typesense")
+        assert not installer.is_product_installed(PACKAGE_NAME)

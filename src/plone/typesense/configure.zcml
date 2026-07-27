@@ -48,10 +48,16 @@
   <include package=".controlpanels" />
 
 
-  <include package=".subscribers" />
   <include package=".global_utilities" />
 
 
+  <!--
+    The whole content lifecycle reaches Typesense through this utility:
+    Products.CMFCore.indexing hands every catalog operation (index, reindex,
+    unindex) to each registered IIndexQueueProcessor.  There are deliberately
+    no lifecycle subscribers of our own — a second path would index every
+    edit twice.  See tests/test_end_to_end_lifecycle.py.
+  -->
   <utility
       factory=".queueprocessor.IndexProcessor"
       name="typesense"

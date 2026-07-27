@@ -132,7 +132,14 @@ class IndexProcessor:
             value = (
                 value.decode("utf-8", "ignore") if isinstance(value, bytes) else value
             )
-            index_data[index_name] = value
+            if isinstance(value, dict):
+                # Some indexes contribute several flat fields (a path plus its
+                # ancestors and depth, a date range's two ends). They are
+                # merged in flat rather than nested, because the collection
+                # does not enable nested fields.
+                index_data.update(value)
+            else:
+                index_data[index_name] = value
 
         # additional_providers = [
         #     adapter for adapter in getAdapters((obj,), IAdditionalIndexDataProvider)

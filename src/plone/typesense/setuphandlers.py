@@ -32,11 +32,12 @@ def post_install(context):
         return
     try:
         connector.init_collection()
-    except Exception:  # noQA - installation must not fail on a bad connection
+    except Exception as exc:  # noQA - install must not fail on a bad connection
         log.warning(
-            "Could not create the Typesense collection during installation. "
-            "Check the connection settings in the Typesense control panel.",
-            exc_info=True,
+            "Could not create the Typesense collection during installation "
+            "(%s). Check the connection settings in the Typesense control "
+            "panel; the collection is also created on the first write.",
+            exc,
         )
 
 

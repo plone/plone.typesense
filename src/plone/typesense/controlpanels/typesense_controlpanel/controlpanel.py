@@ -99,6 +99,11 @@ class ITypesenseControlpanel(Interface):
                 {"name": ".*", "type": "auto" },
                 {"name": "cmf_uid", "type": "auto", "index": False, "optional": True},
                 {"name": "path", "type": "string", "sort": True},
+                # Typesense filter_by has no prefix operator, so a subtree
+                # query is expressed as an exact match against every ancestor
+                # path. See indexes.TExtendedPathIndex.
+                {"name": "path_parents", "type": "string[]", "facet": False},
+                {"name": "path_depth", "type": "int32", "facet": False},
                 {"name": "Title", "type": "string", "infix": True},
                 {"name": "sortable_title", "type": "string", "sort": True},
                 {"name": "getObjPositionInParent", "type": "string", "sort": True},
@@ -116,6 +121,13 @@ class ITypesenseControlpanel(Interface):
                 {"name": "modified", "type": "int64", "facet": False},
                 {"name": "effective", "type": "int64", "facet": False},
                 {"name": "expires", "type": "int64", "facet": False},
+                # DateRangeIndex writes its two ends as flat int64 fields
+                # rather than a nested object; the collection does not enable
+                # nested fields.
+                {"name": "effectiveRange1", "type": "int64", "facet": False,
+                 "optional": True},
+                {"name": "effectiveRange2", "type": "int64", "facet": False,
+                 "optional": True},
             ],
             "default_sorting_field": "sortable_title",
             "token_separators": ["-"],

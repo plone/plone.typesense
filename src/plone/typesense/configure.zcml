@@ -82,7 +82,7 @@
       />
 
   <adapter
-      factory=".query.QueryAssembler"
+      factory=".query.TypesenseQueryAssembler"
       provides=".interfaces.IQueryAssembler"
       for="zope.interface.Interface .interfaces.ITypesenseManager"
       />

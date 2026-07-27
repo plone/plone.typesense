@@ -1,7 +1,9 @@
 from Products.CMFCore.indexing import processQueue
+from zope.component import getUtility
 from zope.interface import implementer
 from ZTUtils.Lazy import LazyMap
 from plone.typesense import interfaces, utils
+from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.result import BrainFactory, TypesenseResult
 from DateTime import DateTime
 from Products.CMFPlone.CatalogTool import CatalogTool
@@ -9,6 +11,10 @@ from plone import api
 from Products.CMFCore.utils import _checkPermission
 from Products.CMFCore.permissions import AccessInactivePortalContent
 from plone.typesense import log
+
+
+#: Typesense rejects a search asking for more than this per page.
+MAX_PER_PAGE = 250
 
 
 @implementer(interfaces.ITypesenseManager)
@@ -54,6 +60,39 @@ class TypesenseManager:
         Off by default: a Typesense outage must not take the site down.
         """
         return bool(self._setting("raise_search_exception", False))
+
+    @property
+    def highlight_threshold(self) -> int:
+        """How many characters of highlighted snippet to keep per result."""
+        return 250
+
+    @property
+    def connector(self):
+        return getUtility(ITypesenseConnector)
+
+    def _search(self, query: dict, sort=None, start=0, **query_params) -> dict:
+        """Run one Typesense search and return the raw response.
+
+        ``query`` is what the QueryAssembler produced (``q``, ``query_by``,
+        ``filter_by``); pagination is expressed as a page number over
+        ``bulk_size``, because that is the unit TypesenseResult caches in.
+        """
+        connector = self.connector
+        client = connector.get_client()
+        params = dict(query)
+        params.update(query_params)
+        if sort:
+            params["sort_by"] = sort
+        # Typesense refuses per_page above 250.
+        per_page = max(1, min(int(self.bulk_size or 50), MAX_PER_PAGE))
+        params["per_page"] = per_page
+        params["page"] = int(start // per_page) + 1
+        if self.highlight:
+            params.setdefault("highlight_fields", "SearchableText")
+        log.debug("Typesense search: %r", params)
+        return client.collections[connector.collection_base_name].documents.search(
+            params
+        )
 
     def search(self, query: dict, factory=None, **query_params) -> LazyMap:
         """

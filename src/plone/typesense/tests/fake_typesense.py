@@ -332,14 +332,17 @@ class FakeTypesenseServer:
         query = (params.get("q") or ["*"])[0]
         query_by = (params.get("query_by") or [""])[0].split(",")
         filter_by = (params.get("filter_by") or [""])[0]
+        sort_by = (params.get("sort_by") or [""])[0]
         per_page = int((params.get("per_page") or ["250"])[0])
         page = int((params.get("page") or ["1"])[0])
 
         docs = list(store.values())
 
-        if filter_by.strip().startswith("id:"):
-            wanted = set(self._filter_ids(store, filter_by))
-            docs = [d for d in docs if d["id"] in wanted]
+        if filter_by.strip():
+            try:
+                docs = [d for d in docs if evaluate_filter(filter_by, d)]
+            except FilterSyntaxError as exc:
+                return 400, {"message": str(exc)}, False
 
         if query not in ("*", ""):
             needle = query.lower()
@@ -358,6 +361,8 @@ class FakeTypesenseServer:
                         break
             docs = matched
 
+        docs = self._sort(docs, sort_by)
+
         found = len(docs)
         start = (page - 1) * per_page
         window = docs[start : start + per_page]
@@ -371,3 +376,175 @@ class FakeTypesenseServer:
             },
             False,
         )
+
+    @staticmethod
+    def _sort(docs, sort_by):
+        """Apply the leading sortable clause of a Typesense sort_by string."""
+        for clause in (c.strip() for c in sort_by.split(",") if c.strip()):
+            field, _, direction = clause.partition(":")
+            if field.startswith("_"):
+                # _text_match and friends: the fake does not score.
+                continue
+            reverse = direction.strip().lower() == "desc"
+            return sorted(
+                docs,
+                key=lambda d: _sort_key(d.get(field)),
+                reverse=reverse,
+            )
+        return docs
+
+
+class FilterSyntaxError(ValueError):
+    """The fake could not parse a filter_by expression."""
+
+
+def _sort_key(value):
+    """Order mixed types the way a typed Typesense field would."""
+    if value is None:
+        return (2, "")
+    if isinstance(value, bool):
+        return (0, int(value))
+    if isinstance(value, (int, float)):
+        return (0, value)
+    return (1, str(value))
+
+
+def _coerce(text):
+    """Turn a filter literal into the Python value it compares against."""
+    text = text.strip()
+    if text.startswith("`") and text.endswith("`") and len(text) > 1:
+        return text[1:-1]
+    if text in ("true", "false"):
+        return text == "true"
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    return text.strip("'\"")
+
+
+def _split_top_level(expr, operator):
+    """Split on `operator` outside parentheses, brackets and backticks."""
+    parts = []
+    depth = 0
+    in_quote = False
+    current = []
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if ch == "`":
+            in_quote = not in_quote
+        elif not in_quote and ch in "([":
+            depth += 1
+        elif not in_quote and ch in ")]":
+            depth -= 1
+        elif (
+            not in_quote
+            and depth == 0
+            and expr.startswith(operator, i)
+        ):
+            parts.append("".join(current))
+            current = []
+            i += len(operator)
+            continue
+        current.append(ch)
+        i += 1
+    parts.append("".join(current))
+    return parts
+
+
+def _contains(doc_value, wanted):
+    """Typesense matches an array field if any element matches."""
+    if isinstance(doc_value, (list, tuple, set)):
+        return any(_scalar_equal(v, wanted) for v in doc_value)
+    return _scalar_equal(doc_value, wanted)
+
+
+def _scalar_equal(left, right):
+    if isinstance(left, bool) or isinstance(right, bool):
+        return bool(left) == bool(right)
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return left == right
+    return str(left) == str(right)
+
+
+def _compare(doc_value, operator, wanted):
+    if isinstance(doc_value, (list, tuple, set)):
+        return any(_compare(v, operator, wanted) for v in doc_value)
+    try:
+        if operator == ">":
+            return doc_value > wanted
+        if operator == ">=":
+            return doc_value >= wanted
+        if operator == "<":
+            return doc_value < wanted
+        if operator == "<=":
+            return doc_value <= wanted
+    except TypeError:
+        return False
+    raise FilterSyntaxError(f"unknown operator {operator!r}")
+
+
+def _evaluate_condition(expr, doc):
+    field, sep, rest = expr.partition(":")
+    if not sep:
+        raise FilterSyntaxError(f"not a condition: {expr!r}")
+    field = field.strip()
+    rest = rest.strip()
+    value = doc.get(field)
+
+    for operator in (">=", "<=", "!=", "="):
+        if rest.startswith(operator):
+            literal = rest[len(operator) :].strip()
+            if operator == "!=":
+                if literal.startswith("[") and literal.endswith("]"):
+                    wanted = [_coerce(v) for v in literal[1:-1].split(",") if v.strip()]
+                    return not any(_contains(value, w) for w in wanted)
+                return not _contains(value, _coerce(literal))
+            if operator == "=":
+                if literal.startswith("[") and literal.endswith("]"):
+                    wanted = [_coerce(v) for v in literal[1:-1].split(",") if v.strip()]
+                    return any(_contains(value, w) for w in wanted)
+                return _contains(value, _coerce(literal))
+            return _compare(value, operator, _coerce(literal))
+
+    for operator in (">", "<"):
+        if rest.startswith(operator):
+            return _compare(value, operator, _coerce(rest[1:]))
+
+    if rest.startswith("[") and rest.endswith("]"):
+        inner = rest[1:-1]
+        if ".." in inner:
+            low, _, high = inner.partition("..")
+            return _compare(value, ">=", _coerce(low)) and _compare(
+                value, "<=", _coerce(high)
+            )
+        wanted = [_coerce(v) for v in inner.split(",") if v.strip()]
+        return any(_contains(value, w) for w in wanted)
+
+    # Bare `field:value` is Typesense's loose match.
+    return _contains(value, _coerce(rest))
+
+
+def evaluate_filter(expr, doc):
+    """Evaluate a Typesense ``filter_by`` expression against one document."""
+    expr = expr.strip()
+    if not expr:
+        return True
+
+    ors = _split_top_level(expr, "||")
+    if len(ors) > 1:
+        return any(evaluate_filter(part, doc) for part in ors)
+
+    ands = _split_top_level(expr, "&&")
+    if len(ands) > 1:
+        return all(evaluate_filter(part, doc) for part in ands)
+
+    if expr.startswith("(") and expr.endswith(")"):
+        return evaluate_filter(expr[1:-1], doc)
+
+    return _evaluate_condition(expr, doc)

@@ -15,6 +15,7 @@ from Products.PluginIndexes.UUIDIndex.UUIDIndex import UUIDIndex
 from Products.ZCTextIndex.ZCTextIndex import ZCTextIndex
 
 from plone.typesense import log
+from plone.typesense.filters import TypesenseFilterBuilder
 
 
 def _one(val):
@@ -23,8 +24,18 @@ def _one(val):
     otherwise, return value
     """
     if isinstance(val, (list, set, tuple)):
-        return val[0]
+        return list(val)[0]
     return val
+
+
+def _epoch(val):
+    """Seconds since the epoch, matching how dates are indexed."""
+    zdt = _zdt(val)
+    if isinstance(zdt, DateTime):
+        return int(zdt.utcdatetime().timestamp())
+    if isinstance(zdt, (int, float)):
+        return int(zdt)
+    return None
 
 
 def _zdt(val):
@@ -50,11 +61,49 @@ def get_index(catalog, name):
 
 
 class BaseIndex:
+    #: True  -> get_query() returns a Typesense ``filter_by`` expression.
+    #: False -> get_query() returns a full-text term for ``q``/``query_by``.
     filter_query = True
 
     def __init__(self, catalog, index):
         self.catalog = catalog
         self.index = index
+
+    # -- query side ----------------------------------------------------
+
+    @staticmethod
+    def _normalize_query(value):
+        """Unwrap Plone's ``{"query": ..., "range": ...}`` record form."""
+        if isinstance(value, dict):
+            return value.get("query", None)
+        return value
+
+    @staticmethod
+    def _negated(value):
+        """Return the ``not`` part of a Plone query record, if any."""
+        if isinstance(value, dict):
+            return value.get("not", None)
+        return None
+
+    def get_query(self, name, value):
+        """Return a Typesense ``filter_by`` expression for this index.
+
+        The default covers every index whose values are matched exactly:
+        field, keyword, boolean, UUID and gopip indexes.
+        """
+        negated = self._negated(value)
+        if negated is not None:
+            return TypesenseFilterBuilder().not_equals(name, negated).build()
+        query = self._normalize_query(value)
+        if query is None or query == "":
+            return None
+        if isinstance(query, (list, tuple, set)):
+            query = [v for v in query if v is not None]
+            if not query:
+                return None
+        return TypesenseFilterBuilder().equals(name, query).build()
+
+    # -- index side ----------------------------------------------------
 
     def get_value(self, obj):
         value = None
@@ -111,26 +160,33 @@ class TDateIndex(BaseIndex):
         return value
 
     def get_query(self, name, value):
-        range_ = value.get("range")
-        query = value.get("query")
+        """Dates are indexed as epoch seconds, so compare numerically."""
+        range_ = value.get("range") if isinstance(value, dict) else None
+        query = self._normalize_query(value)
         if query is None:
             return None
-        if range_ is None:
-            if type(query) in (list, tuple):
-                range_ = "min"
+        if range_ is None and isinstance(query, (list, tuple)):
+            range_ = "min"
 
-        first = _zdt(_one(query)).ISO8601()
+        first = _epoch(_one(query))
+        if first is None:
+            return None
+        builder = TypesenseFilterBuilder()
         if range_ == "min":
-            return {"range": {name: {"gte": first}}}
+            return builder.greater_equal(name, first).build()
         if range_ == "max":
-            return {"range": {name: {"lte": first}}}
+            return builder.less_equal(name, first).build()
         if (
             range_ in ("min:max", "minmax")
-            and (type(query) in (list, tuple))
+            and isinstance(query, (list, tuple))
             and len(query) == 2
         ):
-            return {"range": {name: {"gte": first, "lte": _zdt(query[1]).ISO8601()}}}
-        return None
+            last = _epoch(query[1])
+            if last is None:
+                return None
+            return builder.range(name, first, last).build()
+        # No range given: an exact date match.
+        return builder.equals(name, first).build()
 
     def extract(self, name, data):
         try:
@@ -177,19 +233,19 @@ class TZCTextIndex(BaseIndex):
         return None
 
     def get_query(self, name, value):
-        value = self._normalize_query(value)
-        # ES doesn't care about * like zope catalog does
-        clean_value = value.strip("*") if value else ""
-        queries = [{"match_phrase": {name: {"query": clean_value, "slop": 2}}}]
-        if name in ("Title", "SearchableText"):
-            # titles have most importance... we override here...
-            queries.append(
-                {"match_phrase_prefix": {"Title": {"query": clean_value, "boost": 2}}}
-            )
-        if name != "Title":
-            queries.append({"match": {name: {"query": clean_value}}})
+        """Return the search term itself; the assembler puts it into ``q``.
 
-        return queries
+        Typesense has no query DSL: full text is one ``q`` string matched
+        against the fields named in ``query_by``.
+        """
+        query = self._normalize_query(value)
+        if not query:
+            return None
+        if isinstance(query, (list, tuple, set)):
+            query = " ".join(str(part) for part in query if part)
+        # ZCTextIndex takes a trailing * for prefix matching; Typesense does
+        # prefix matching on the last token by default, so drop it.
+        return str(query).strip().strip("*").strip() or None
 
 
 class TBooleanIndex(BaseIndex):
@@ -212,6 +268,15 @@ class TExtendedPathIndex(BaseIndex):
             }
         }
 
+    #: Companion fields written alongside ``path``.  Typesense has no prefix
+    #: operator in ``filter_by``, so a subtree query cannot be expressed
+    #: against the path string.  Instead every ancestor path is indexed as an
+    #: array, which turns "is below /a/b" into the exact match
+    #: ``path_parents:=/a/b``, and the depth is indexed so the ``depth``
+    #: argument of an ExtendedPathIndex query still works.
+    PARENTS_FIELD = "path_parents"
+    DEPTH_FIELD = "path_depth"
+
     def get_value(self, obj):
         attrs = self.index.indexed_attrs
         index = self.index.id if attrs is None else attrs[0]
@@ -229,10 +294,18 @@ class TExtendedPathIndex(BaseIndex):
                 path = obj.getPhysicalPath()
             except AttributeError:
                 return None
-        return "/".join(path)
+        if not isinstance(path, str):
+            path = "/".join(path)
+        segments = [s for s in path.split("/") if s]
+        parents = ["/" + "/".join(segments[: i + 1]) for i in range(len(segments))]
+        return {
+            self.index.id: path,
+            self.PARENTS_FIELD: parents,
+            self.DEPTH_FIELD: len(segments),
+        }
 
     def extract(self, name, data):
-        return data[name]["path"]
+        return data[name]
 
     def get_query(self, name, value):
         if isinstance(value, str):
@@ -242,41 +315,37 @@ class TExtendedPathIndex(BaseIndex):
             navtree_start = 0
         else:
             depth = value.get("depth", -1)
-            paths = value.get("query")
+            paths = self._normalize_query(value)
             navtree = value.get("navtree", False)
             navtree_start = value.get("navtree_start", 0)
         if not paths:
             return None
         if isinstance(paths, str):
             paths = [paths]
-        andfilters = []
+
+        alternatives = []
         for path in paths:
-            spath = path.split("/")
-            gtcompare = "gt"
-            start = len(spath) - 1
-            if navtree:
-                start = start + navtree_start
-                end = navtree_start + depth
-            else:
-                end = start + depth
-            if navtree or depth == -1:
-                gtcompare = "gte"
-            filters = []
+            path = path.rstrip("/")
+            start = len([s for s in path.split("/") if s])
             if depth == 0:
-                andfilters.append(
-                    {"bool": {"filter": {"term": {f"{name}.path": path}}}}
+                # Exactly this object.
+                alternatives.append(
+                    TypesenseFilterBuilder().equals(name, path).build()
                 )
                 continue
-            filters = [
-                {"prefix": {f"{name}.path": path}},
-                {"range": {f"{name}.depth": {gtcompare: start}}},
-            ]
+            builder = TypesenseFilterBuilder().equals(self.PARENTS_FIELD, path)
             if depth != -1:
-                filters.append({"range": {f"{name}.depth": {"lte": end}}})
-            andfilters.append({"bool": {"must": filters}})
-        if len(andfilters) > 1:
-            return {"bool": {"should": andfilters}}
-        return andfilters[0]
+                end = (navtree_start + depth) if navtree else (start + depth)
+                low = start + navtree_start if navtree else start
+                builder.range(self.DEPTH_FIELD, low, end)
+            alternatives.append(builder.build())
+
+        alternatives = [alt for alt in alternatives if alt]
+        if not alternatives:
+            return None
+        if len(alternatives) == 1:
+            return alternatives[0]
+        return " || ".join(f"({alt})" for alt in alternatives)
 
 
 class TGopipIndex(BaseIndex):
@@ -310,18 +379,26 @@ class TDateRangeIndex(BaseIndex):
             until = until()
         if not since or not until:
             return None
+        # Two flat int64 fields rather than a nested object: the collection
+        # does not enable nested fields, and epoch seconds are what the
+        # filters below compare against.
         return {
-            f"{self.index.id}1": since.strftime("%s"),
-            f"{self.index.id}2": until.strftime("%s"),
+            f"{self.index.id}1": _epoch(since),
+            f"{self.index.id}2": _epoch(until),
         }
 
     def get_query(self, name, value):
-        value = self._normalize_query(value)
-        date_iso = value.ISO8601()
-        return [
-            {"range": {f"{name}.{name}1": {"lte": date_iso}}},
-            {"range": {f"{name}.{name}2": {"gte": date_iso}}},
-        ]
+        """``effectiveRange=DateTime()`` means "published at that moment"."""
+        query = self._normalize_query(value)
+        moment = _epoch(query)
+        if moment is None:
+            return None
+        return (
+            TypesenseFilterBuilder()
+            .less_equal(f"{name}1", moment)
+            .greater_equal(f"{name}2", moment)
+            .build()
+        )
 
 
 class TRecurringIndex(TDateIndex):

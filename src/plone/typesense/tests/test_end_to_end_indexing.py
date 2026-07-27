@@ -27,20 +27,43 @@ from plone.typesense.tests.fake_typesense import FakeTypesenseServer
 
 PREFIX = "plone.typesense.typesense_controlpanel"
 
-# A minimal but structurally valid single page PDF containing the word
-# "Hovercraft".  Built by hand so the test needs no PDF library to author it.
-MINIMAL_PDF = b"""%PDF-1.4
-1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
-2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
-3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R\
-/Resources<</Font<</F1 5 0 R>>>>>>endobj
-4 0 obj<</Length 62>>stream
-BT /F1 18 Tf 20 100 Td (Hovercraft full of eels) Tj ET
-endstream
-endobj
-5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
-trailer<</Root 1 0 R>>
-"""
+def _minimal_pdf(text):
+    """Build the smallest single-page PDF carrying ``text``.
+
+    Written out with a real cross-reference table and %%EOF marker: lenient
+    tools like ``pdftotext`` will read a truncated PDF, but a strict parser
+    such as pypdf will not, and both have to be able to read this one.
+    """
+    stream = b"BT /F1 18 Tf 20 100 Td (" + text + b") Tj ET\n"
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R"
+        b"/Resources<</Font<</F1 5 0 R>>>>>>",
+        b"<</Length "
+        + str(len(stream)).encode()
+        + b">>stream\n"
+        + stream
+        + b"endstream",
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += str(number).encode() + b" 0 obj\n" + body + b"\nendobj\n"
+    xref_at = len(out)
+    size = str(len(objects) + 1).encode()
+    out += b"xref\n0 " + size + b"\n0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += b"trailer\n<</Size " + size + b"/Root 1 0 R>>\n"
+    out += b"startxref\n" + str(xref_at).encode() + b"\n%%EOF\n"
+    return bytes(out)
+
+
+#: A single page PDF containing the word "Hovercraft".
+MINIMAL_PDF = _minimal_pdf(b"Hovercraft full of eels")
 
 
 class TypesenseEndToEndBase(unittest.TestCase):
@@ -315,6 +338,18 @@ class TestBinaryContentExtraction(TypesenseEndToEndBase):
         transforms = api.portal.get_tool("portal_transforms")
         return transforms._findPath(mimetype, "text/plain") is not None
 
+    def _can_extract(self, mimetype):
+        """Either Plone can transform the type, or our fallback can read it."""
+        if self._has_transform(mimetype):
+            return True
+        from plone.typesense import blob_extraction
+
+        if mimetype == "application/pdf":
+            return blob_extraction.HAS_PYPDF
+        if mimetype.endswith("wordprocessingml.document"):
+            return blob_extraction.HAS_DOCX
+        return False
+
     def test_uploaded_file_is_indexed_at_all(self):
         self._make_file("report.pdf", "report.pdf", MINIMAL_PDF, "application/pdf")
         self.flush()
@@ -340,10 +375,11 @@ class TestBinaryContentExtraction(TypesenseEndToEndBase):
         )
 
     def test_pdf_text_content_reaches_typesense(self):
-        if not self._has_transform("application/pdf"):
+        if not self._can_extract("application/pdf"):
             self.skipTest(
                 "No portal_transforms path for application/pdf (needs pdftotext "
-                "from poppler-utils, or a fallback extractor in plone.typesense)."
+                "from poppler-utils) and pypdf is not installed either "
+                "(pip install 'plone.typesense[blobs]')."
             )
         self._make_file("eels.pdf", "eels.pdf", MINIMAL_PDF, "application/pdf")
         self.flush()
@@ -360,10 +396,11 @@ class TestBinaryContentExtraction(TypesenseEndToEndBase):
         docx_mimetype = (
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         )
-        if not self._has_transform(docx_mimetype):
+        if not self._can_extract(docx_mimetype):
             self.skipTest(
                 "No portal_transforms path for .docx (needs an office document "
-                "converter, or a fallback extractor in plone.typesense)."
+                "converter) and python-docx is not installed either "
+                "(pip install 'plone.typesense[blobs]')."
             )
         self._make_file(
             "memo.docx", "memo.docx", _minimal_docx(b"Spanish Inquisition"), docx_mimetype

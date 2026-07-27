@@ -45,6 +45,22 @@ Please read this for a [quick docker based setup](https://typesense.org/docs/gui
 A nice UI is also available here: https://github.com/bfritscher/typesense-dashboard/releases
 
 
+Searching inside files
+......................
+
+The text inside an uploaded PDF or office document only reaches Typesense if
+something can turn it into plain text. Plone does this itself through
+`portal_transforms`, which needs host binaries — `poppler-utils` for PDF, an
+office converter for `.docx`. Where none is available, install the pure-Python
+fallback:
+
+```sh
+uv add "plone.typesense[blobs]"
+```
+
+See [docs/blob-indexing.md](docs/blob-indexing.md) for the full matrix.
+
+
 Usage
 -----
 

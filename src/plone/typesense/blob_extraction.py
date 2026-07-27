@@ -210,11 +210,34 @@ def _clean_text(text):
     return text.strip()
 
 
-def extract_blob_texts(obj):
-    """Extract text from all blob fields on a content object.
+def portal_transforms_can_handle(content_type):
+    """Whether portal_transforms has a path from ``content_type`` to text.
 
-    Iterates over all schemata of the object, finds NamedBlobFile fields,
-    and extracts text from each one.
+    This is the exact condition under which Plone's own
+    ``SearchableText_file`` indexer already extracted the file's text, so
+    there is nothing for this module to add.
+    """
+    if not content_type:
+        return False
+    try:
+        transforms = api.portal.get_tool("portal_transforms")
+    except Exception:
+        return False
+    if transforms is None:
+        return False
+    try:
+        return transforms._findPath(content_type, "text/plain") is not None
+    except Exception:
+        return False
+
+
+def extract_blob_texts(obj):
+    """Extract text from the blob fields Plone itself could not read.
+
+    Iterates over all schemata of the object, finds NamedBlobFile fields, and
+    extracts text from the ones no ``portal_transforms`` path covers.  Fields
+    Plone can transform are skipped: their text is already in
+    ``SearchableText``, and extracting again would only duplicate it.
 
     @param obj: A Dexterity content object
     @return: Dict mapping field name to extracted text
@@ -227,12 +250,17 @@ def extract_blob_texts(obj):
 
     for schema in schemata:
         for name, field in getFields(schema).items():
-            if INamedBlobFileField.providedBy(field):
-                blob_value = field.get(obj)
-                if blob_value:
-                    text = extract_text_from_blob(blob_value)
-                    if text:
-                        extracted[name] = text
+            if not INamedBlobFileField.providedBy(field):
+                continue
+            blob_value = field.get(obj)
+            if not blob_value:
+                continue
+            content_type = getattr(blob_value, "contentType", "") or ""
+            if portal_transforms_can_handle(content_type):
+                continue
+            text = extract_text_from_blob(blob_value)
+            if text:
+                extracted[name] = text
     return extracted
 
 

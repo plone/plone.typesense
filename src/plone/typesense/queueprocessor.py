@@ -1,10 +1,7 @@
 from plone.app.uuid.utils import uuidToObject
-from plone.dexterity.utils import iterSchemata
 from plone.indexer.interfaces import IIndexableObject, IIndexer
-from plone.namedfile.interfaces import INamedBlobFileField
 from zope.component import getUtility, queryMultiAdapter
 from zope.interface import implementer
-from zope.schema import getFields
 
 from plone import api
 from plone.typesense import log
@@ -14,6 +11,7 @@ from plone.typesense.interfaces import (
     IndexingActions,
     ITypesenseSearchIndexQueueProcessor,
 )
+from plone.typesense.blob_extraction import get_searchable_blob_text
 from plone.typesense.utils import get_ts_only_indexes
 
 
@@ -147,8 +145,35 @@ class IndexProcessor:
         # if additional_providers:
         #     for _, adapter in additional_providers:
         #         index_data.update(adapter(catalog, index_data))
+        self._enrich_with_blob_text(obj, index_data)
         log.debug("index_data for %s: %r", uuid, index_data)
         return index_data
+
+    def _enrich_with_blob_text(self, obj, index_data):
+        """Add text from files Plone's own indexer could not read.
+
+        ``plone.app.contenttypes.indexers.SearchableText_file`` already runs
+        blob content through ``portal_transforms``.  Where no transform path
+        exists — a PDF without ``pdftotext``, a .docx without an office
+        converter — the file's text is in ``SearchableText`` nowhere, and this
+        fills the gap.  It never raises: a file we cannot read must not stop
+        the rest of the document being indexed.
+        """
+        try:
+            text = get_searchable_blob_text(obj)
+        except Exception:  # NOQA W0703
+            log.warning(
+                "Could not extract blob text for %s",
+                getattr(obj, "id", obj),
+                exc_info=True,
+            )
+            return
+        if not text:
+            return
+        existing = index_data.get("SearchableText") or ""
+        if text in existing:
+            return
+        index_data["SearchableText"] = f"{existing} {text}".strip()
 
     def _clean_up(self):
         self._ts_attributes = None
@@ -162,7 +187,6 @@ class IndexProcessor:
                 index={},
                 reindex={},
                 unindex={},
-                index_blobs={},
                 uuid_path={},
             )
         return self._actions
@@ -205,7 +229,6 @@ class IndexProcessor:
             attributes = set(attributes) if attributes else set()
             is_reindex = bool(attributes) and attributes != self.all_attributes
         data = self.get_data(uuid, attributes)
-        blob_data = self.get_blob_data(uuid, obj)
         # Something queued for removal and then indexed again is staying.
         actions.unindex.pop(uuid, None)
         if is_reindex and uuid in actions.index:
@@ -218,12 +241,10 @@ class IndexProcessor:
             # and each carries only its own value, so replacing here would
             # drop every attribute but the last.
             actions.reindex.setdefault(uuid, {}).update(data)
-            actions.index_blobs[uuid] = blob_data
             return
         # A full index supersedes any pending partial reindex.
         actions.reindex.pop(uuid, None)
         actions.index[uuid] = data
-        actions.index_blobs[uuid] = blob_data
 
     def reindex(self, obj, attributes=None, update_metadata=False):
         """queue a reindex operation for the given object and attributes"""
@@ -242,7 +263,6 @@ class IndexProcessor:
         # Anything queued for (re)indexing is moot once the object is gone.
         actions.index.pop(uuid, None)
         actions.reindex.pop(uuid, None)
-        actions.index_blobs.pop(uuid, None)
         actions.unindex[uuid] = path
         log.debug("unindex: %s (%s)", uuid, path)
 
@@ -293,17 +313,3 @@ class IndexProcessor:
         log.debug("abort()")
         self._clean_up()
 
-    def get_blob_data(self, uuid, obj):
-        """Go thru schemata and extract infos about blob fields"""
-        index_data = {}
-        portal_path_len = len(api.portal.get().getPhysicalPath())
-        obj_segements = obj.getPhysicalPath()
-        relative_path = "/".join(obj_segements[portal_path_len:])
-        for schema in iterSchemata(obj):
-            for name, field in getFields(schema).items():
-                if INamedBlobFileField.providedBy(field) and field.get(obj):
-                    index_data[name] = {
-                        "path": relative_path,
-                        "filename": field.get(obj).filename,
-                    }
-        return index_data

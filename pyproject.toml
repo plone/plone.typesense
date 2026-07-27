@@ -37,6 +37,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Text extraction for files portal_transforms cannot convert. Without these,
+# a PDF or .docx is only searchable by its title unless the OS provides
+# pdftotext (poppler-utils) and an office converter. See docs/blob-indexing.md.
+blobs = [
+    "pypdf",
+    "python-docx",
+]
 test = [
     "pytest",
     "pytest-cov",

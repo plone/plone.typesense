@@ -21,11 +21,17 @@ import time
 from plone import api
 from plone.app.testing import setRoles, TEST_USER_ID
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
+from plone.typesense.testing import real_typesense_available
 from zope.component import getUtility
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.queueprocessor import IndexProcessor
 
 
+@unittest.skipUnless(
+    real_typesense_available(),
+    "No real Typesense server. Run ./start-typesense.sh and set "
+    "TYPESENSE_TEST_SERVER=1.",
+)
 class TestRealTypesenseSearch(unittest.TestCase):
     """Test search functionality with real Typesense server.
 

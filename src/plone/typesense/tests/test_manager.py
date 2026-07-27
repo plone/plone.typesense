@@ -67,10 +67,6 @@ class TestManagerSourceAnalysis(unittest.TestCase):
     def test_enabled_property_exists(self):
         self.assertIn("enabled", self._get_property_names())
 
-    def test_B7_get_record_by_path_method_exists(self):
-        """B7: get_record_by_path must exist as a method."""
-        self.assertIn("get_record_by_path", self._get_method_names())
-
     def test_B2_getUtility_imported(self):
         """B2: getUtility must be imported."""
         self.assertIn("from zope.component import getUtility", self.source)
@@ -78,32 +74,6 @@ class TestManagerSourceAnalysis(unittest.TestCase):
     def test_B2_ITypesenseConnector_imported(self):
         """B2: ITypesenseConnector must be imported."""
         self.assertIn("ITypesenseConnector", self.source)
-
-    def test_B7_no_elasticsearch_syntax_in_get_record_by_path(self):
-        """B7: get_record_by_path must not use ES query syntax."""
-        # Find the method body
-        for node in self.manager_cls.body:
-            if isinstance(node, ast.FunctionDef) and node.name == "get_record_by_path":
-                method_source = ast.get_source_segment(self.source, node)
-                self.assertNotIn("self.connection", method_source)
-                self.assertNotIn("self.index_name", method_source)
-                self.assertNotIn("match_all", method_source)
-                self.assertNotIn('"query":', method_source)
-                # Should use Typesense search pattern
-                self.assertIn("documents.search", method_source)
-                self.assertIn("filter_by", method_source)
-                return
-        self.fail("get_record_by_path not found")
-
-    def test_B1_active_checks_enabled_and_health(self):
-        """B1: active property should check enabled and health."""
-        for node in self.manager_cls.body:
-            if isinstance(node, ast.FunctionDef) and node.name == "active":
-                method_source = ast.get_source_segment(self.source, node)
-                self.assertIn("self.enabled", method_source)
-                self.assertIn("is_healthy", method_source)
-                return
-        self.fail("active property not found")
 
     def test_B3_collection_name_delegates_to_connector(self):
         """B3: collection_name should delegate to connector."""

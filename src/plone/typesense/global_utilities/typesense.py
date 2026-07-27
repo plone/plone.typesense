@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 
 import typesense
@@ -6,6 +7,11 @@ from plone import api
 from plone.typesense import _, log
 from plone.typesense.filters import TypesenseFilterBuilder
 from zope.interface import Interface, implementer
+
+
+#: Seconds, not milliseconds — it is passed straight to the client as
+#: ``connection_timeout_seconds``.
+DEFAULT_TIMEOUT_SECONDS = 10
 
 
 class TypesenseError(Exception):
@@ -46,37 +52,105 @@ class TypesenseConnector:
 
     @property
     def get_api_key(self):
+        """The admin API key, from the registry or the environment.
+
+        ``TYPESENSE_API_KEY`` wins when the control panel leaves it blank, so
+        a key never has to be committed to a GenericSetup profile.
+        """
         try:
-            return api.portal.get_registry_record(
+            key = api.portal.get_registry_record(
                 "plone.typesense.typesense_controlpanel.api_key"
             )
         except api.exc.InvalidParameterError as e:
-            log.warn(f"could not load Typesense API key from registry: {e}")
-            return
+            log.warning(f"could not load Typesense API key from registry: {e}")
+            key = None
+        return key or os.environ.get("TYPESENSE_API_KEY") or None
+
+    def _setting(self, name, default):
+        """One control panel record, falling back to ``default``."""
+        try:
+            value = api.portal.get_registry_record(
+                f"plone.typesense.typesense_controlpanel.{name}"
+            )
+        except (api.exc.InvalidParameterError, KeyError):
+            return default
+        return default if value is None else value
+
+    @property
+    def get_num_retries(self):
+        """How many times the client retries a failed request."""
+        return int(self._setting("num_retries", 3))
+
+    @property
+    def get_retry_interval_seconds(self):
+        """How long the client waits between retries."""
+        return float(self._setting("retry_interval_seconds", 1.0))
+
+    @property
+    def get_healthcheck_interval_seconds(self):
+        """How long a node stays marked unhealthy before being retried."""
+        return int(self._setting("healthcheck_interval_seconds", 60))
+
+    @property
+    def get_additional_nodes(self):
+        return self._setting("additional_nodes", "") or ""
+
+    def _parse_additional_nodes(self):
+        """Parse the extra cluster nodes, one ``host:port:protocol`` per line.
+
+        A malformed line is skipped with a warning rather than taken as a
+        reason to refuse the whole connection: losing one node of a cluster
+        must not take the site's search offline.
+        """
+        nodes = []
+        for line in self.get_additional_nodes.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parts = [p.strip() for p in line.split(":")]
+            if len(parts) != 3 or not all(parts):
+                log.warning(
+                    "Ignoring malformed Typesense node %r: expected "
+                    "host:port:protocol.",
+                    line,
+                )
+                continue
+            host, port, protocol = parts
+            try:
+                port = int(port)
+            except ValueError:
+                log.warning(
+                    "Ignoring Typesense node %r: %r is not a port number.",
+                    line,
+                    port,
+                )
+                continue
+            nodes.append({"host": host, "port": port, "protocol": protocol})
+        return nodes
+
+    def _connection_setting(self, name, env_var, default):
+        """A connection setting: registry first, then environment, then default.
+
+        The environment fallback is what makes a container image work with no
+        GenericSetup profile of its own.
+        """
+        return self._setting(name, "") or os.environ.get(env_var) or default
 
     @property
     def get_timeout(self):
-        return api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.timeout"
-        )
+        return self._setting("timeout", DEFAULT_TIMEOUT_SECONDS)
 
     @property
     def get_host(self):
-        return api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.host"
-        )
+        return self._connection_setting("host", "TYPESENSE_HOST", "localhost")
 
     @property
     def get_port(self):
-        return api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.port"
-        )
+        return self._connection_setting("port", "TYPESENSE_PORT", "8108")
 
     @property
     def get_protocol(self):
-        return api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.protocol"
-        )
+        return self._connection_setting("protocol", "TYPESENSE_PROTOCOL", "http")
 
     @property
     def get_ts_schema(self):
@@ -85,28 +159,39 @@ class TypesenseConnector:
         )
 
     def get_client(self):
-        """ """
+        """Return the cached Typesense client for this thread, building it if
+        necessary.
+
+        The client does its own failover across ``nodes`` and its own retries,
+        which is why the resilience settings belong here rather than in
+        wrapper code.
+        """
         client = getattr(self.data, "client", None)
         if client:
             return client
         api_key = self.get_api_key
         if not api_key:
             raise ValueError(_("No Typesense API key(s) configured"))
-        connection_timeout = self.get_timeout
-        ts_host = self.get_host
-        ts_port = self.get_port
-        ts_protocol = self.get_protocol
+        nodes = [
+            {
+                "host": self.get_host,  # Typesense Cloud: xxx.a1.typesense.net
+                "port": int(self.get_port),  # Typesense Cloud: 443
+                "protocol": self.get_protocol,  # Typesense Cloud: https
+            }
+        ]
+        nodes.extend(self._parse_additional_nodes())
         self.data.client = typesense.Client(
             {
-                "nodes": [
-                    {
-                        "host": ts_host,  # For Typesense Cloud use xxx.a1.typesense.net
-                        "port": int(ts_port),  # For Typesense Cloud use 443
-                        "protocol": ts_protocol,  # For Typesense Cloud use https
-                    }
-                ],
+                "nodes": nodes,
                 "api_key": api_key,
-                "connection_timeout_seconds": int(connection_timeout) or 300,
+                "connection_timeout_seconds": (
+                    int(self.get_timeout) or DEFAULT_TIMEOUT_SECONDS
+                ),
+                "num_retries": self.get_num_retries,
+                "retry_interval_seconds": self.get_retry_interval_seconds,
+                "healthcheck_interval_seconds": (
+                    self.get_healthcheck_interval_seconds
+                ),
             }
         )
         return self.data.client

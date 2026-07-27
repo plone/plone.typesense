@@ -38,10 +38,23 @@ class TypesenseManager:
     def enabled(self):
         return bool(self._setting("enabled", False))
 
-    #: ``active`` is what the catalog patches and search_results() ask for.
-    #: It is the same question as ``enabled`` today; it stays a separate name
-    #: because a future health check belongs here, not in the control panel.
-    active = enabled
+    @property
+    def active(self) -> bool:
+        """Whether a search may be routed to Typesense at all.
+
+        Deliberately not a health check: this is consulted on every single
+        catalog query, and an HTTP round trip per query to ask whether
+        Typesense is up would cost more than the occasional failed search,
+        which falls back to the catalog anyway.
+        """
+        if not self.enabled:
+            return False
+        return bool(self.connector.get_api_key)
+
+    @property
+    def collection_name(self) -> str:
+        """The Typesense collection this site reads from."""
+        return self.connector.collection_base_name
 
     @property
     def bulk_size(self) -> int:
@@ -62,9 +75,37 @@ class TypesenseManager:
         return bool(self._setting("raise_search_exception", False))
 
     @property
+    def highlight_start_tag(self) -> str:
+        """Markup wrapped around each matched term in a snippet."""
+        return self._setting("highlight_start_tag", "<mark>")
+
+    @property
+    def highlight_end_tag(self) -> str:
+        return self._setting("highlight_end_tag", "</mark>")
+
+    @property
+    def highlight_fields(self) -> list:
+        """Which fields Typesense should return snippets for."""
+        return list(
+            self._setting(
+                "highlight_fields", ["Title", "Description", "SearchableText"]
+            )
+        )
+
+    @property
     def highlight_threshold(self) -> int:
         """How many characters of highlighted snippet to keep per result."""
-        return 250
+        return int(self._setting("highlight_threshold", 250))
+
+    def _get_highlight_params(self) -> dict:
+        """The highlighting parameters to add to a search, if it is enabled."""
+        if not self.highlight:
+            return {}
+        return {
+            "highlight_start_tag": self.highlight_start_tag,
+            "highlight_end_tag": self.highlight_end_tag,
+            "highlight_fields": ",".join(self.highlight_fields),
+        }
 
     @property
     def connector(self):
@@ -87,8 +128,8 @@ class TypesenseManager:
         per_page = max(1, min(int(self.bulk_size or 50), MAX_PER_PAGE))
         params["per_page"] = per_page
         params["page"] = int(start // per_page) + 1
-        if self.highlight:
-            params.setdefault("highlight_fields", "SearchableText")
+        for key, value in self._get_highlight_params().items():
+            params.setdefault(key, value)
         log.debug("Typesense search: %r", params)
         return client.collections[connector.collection_base_name].documents.search(
             params

@@ -1,5 +1,5 @@
+import ast
 from datetime import date, datetime
-import time
 from Acquisition import aq_base, aq_parent
 from DateTime import DateTime
 from Missing import MV
@@ -61,8 +61,16 @@ def get_index(catalog, name):
 
 
 class BaseIndex:
-    #: True  -> get_query() returns a Typesense ``filter_by`` expression.
-    #: False -> get_query() returns a full-text term for ``q``/``query_by``.
+    """One Plone catalog index, translated both ways.
+
+    Reading a value off an object for indexing is ``get_value``.  Turning a
+    Plone query for this index into Typesense search parameters is
+    ``get_ts_query``, which most indexes express as a ``filter_by`` expression
+    through ``get_ts_filter``.
+    """
+
+    #: True  -> this index restricts results (``filter_by``).
+    #: False -> this index is full text (``q`` / ``query_by``).
     filter_query = True
 
     def __init__(self, catalog, index):
@@ -78,30 +86,80 @@ class BaseIndex:
             return value.get("query", None)
         return value
 
-    @staticmethod
-    def _negated(value):
-        """Return the ``not`` part of a Plone query record, if any."""
-        if isinstance(value, dict):
-            return value.get("not", None)
-        return None
+    @classmethod
+    def _detect_negation(cls, value):
+        """Return ``(negated, value)`` for a Plone query record.
 
-    def get_query(self, name, value):
-        """Return a Typesense ``filter_by`` expression for this index.
-
-        The default covers every index whose values are matched exactly:
-        field, keyword, boolean, UUID and gopip indexes.
+        Plone spells exclusion two ways: ``{"not": x}`` and
+        ``{"operator": "not", "query": x}``.
         """
-        negated = self._negated(value)
-        if negated is not None:
-            return TypesenseFilterBuilder().not_equals(name, negated).build()
-        query = self._normalize_query(value)
+        if isinstance(value, dict):
+            if "not" in value:
+                return True, value["not"]
+            if str(value.get("operator", "")).lower() == "not":
+                return True, cls._normalize_query(value)
+        return False, cls._normalize_query(value)
+
+    @staticmethod
+    def _unpack_sequence(query):
+        """Turn a stringified list or tuple back into a real sequence.
+
+        Query values that arrive through a request form have already been
+        flattened to text, so ``portal_type`` can show up as the literal
+        string ``"['Document', 'Folder']"``. Filtering on that as one value
+        matches nothing.
+        """
+        if not isinstance(query, str):
+            return query
+        stripped = query.strip()
+        if not (stripped.startswith(("[", "(")) and stripped.endswith(("]", ")"))):
+            return query
+        try:
+            parsed = ast.literal_eval(stripped)
+        except (ValueError, SyntaxError):
+            return query
+        if isinstance(parsed, (list, tuple, set)):
+            return list(parsed)
+        return query
+
+    @staticmethod
+    def _is_empty(query):
         if query is None or query == "":
+            return True
+        if isinstance(query, (list, tuple, set)) and not [
+            v for v in query if v is not None
+        ]:
+            return True
+        return False
+
+    def get_ts_filter(self, name, value):
+        """Return a Typesense ``filter_by`` expression, or None.
+
+        The default covers every index matched exactly: field, keyword,
+        boolean, UUID and gopip indexes.
+        """
+        negated, query = self._detect_negation(value)
+        query = self._unpack_sequence(query)
+        if self._is_empty(query):
             return None
         if isinstance(query, (list, tuple, set)):
             query = [v for v in query if v is not None]
-            if not query:
-                return None
-        return TypesenseFilterBuilder().equals(name, query).build()
+        builder = TypesenseFilterBuilder()
+        if negated:
+            return builder.not_equals(name, query).build()
+        return builder.equals(name, query).build()
+
+    def get_ts_query(self, name, value):
+        """Return this index's contribution to the Typesense search params.
+
+        A dict the assembler merges — ``{"filter_by": ...}`` here, ``{"q":
+        ..., "query_by": ...}`` for a full-text index — or None if the index
+        has nothing to say about this query.
+        """
+        expression = self.get_ts_filter(name, value)
+        if not expression:
+            return None
+        return {"filter_by": expression}
 
     # -- index side ----------------------------------------------------
 
@@ -159,7 +217,7 @@ class TDateIndex(BaseIndex):
             return int(utcvalue.strftime("%s"))
         return value
 
-    def get_query(self, name, value):
+    def get_ts_filter(self, name, value):
         """Dates are indexed as epoch seconds, so compare numerically."""
         range_ = value.get("range") if isinstance(value, dict) else None
         query = self._normalize_query(value)
@@ -232,20 +290,59 @@ class TZCTextIndex(BaseIndex):
             return "\n".join(all_texts)
         return None
 
-    def get_query(self, name, value):
-        """Return the search term itself; the assembler puts it into ``q``.
+    #: Below this many characters a prefix search finds nothing useful, so
+    #: fall back to infix matching.
+    INFIX_THRESHOLD = 3
 
-        Typesense has no query DSL: full text is one ``q`` string matched
-        against the fields named in ``query_by``.
-        """
+    #: How much more a hit in the title is worth than one in the body.
+    TITLE_WEIGHT = 2
+
+    def _term(self, value):
+        """The bare search term, or None if the query says nothing."""
         query = self._normalize_query(value)
         if not query:
             return None
         if isinstance(query, (list, tuple, set)):
             query = " ".join(str(part) for part in query if part)
         # ZCTextIndex takes a trailing * for prefix matching; Typesense does
-        # prefix matching on the last token by default, so drop it.
+        # that on the last token anyway, so the wildcards are noise.
         return str(query).strip().strip("*").strip() or None
+
+    def get_ts_filter(self, name, value):
+        """A full-text index only produces a filter when it is negated."""
+        negated, _query = self._detect_negation(value)
+        if not negated:
+            return None
+        return super().get_ts_filter(name, value)
+
+    def get_ts_query(self, name, value):
+        """Return ``q`` and the fields to match it against.
+
+        Typesense has no query DSL: full text is one ``q`` string matched
+        against the fields named in ``query_by``, optionally weighted.
+        """
+        negated, _query = self._detect_negation(value)
+        if negated:
+            expression = self.get_ts_filter(name, value)
+            return {"filter_by": expression} if expression else None
+
+        term = self._term(value)
+        if not term:
+            return None
+
+        params = {"q": term}
+        if name == "SearchableText":
+            # A hit in the title means more than one in the body.
+            params["query_by"] = f"{name},Title"
+            params["query_by_weights"] = f"1,{self.TITLE_WEIGHT}"
+        elif name == "Title":
+            params["query_by"] = "Title"
+            params["query_by_weights"] = str(self.TITLE_WEIGHT)
+        else:
+            params["query_by"] = name
+        if len(term.strip('"')) < self.INFIX_THRESHOLD:
+            params["infix"] = "always"
+        return params
 
 
 class TBooleanIndex(BaseIndex):
@@ -307,7 +404,7 @@ class TExtendedPathIndex(BaseIndex):
     def extract(self, name, data):
         return data[name]
 
-    def get_query(self, name, value):
+    def get_ts_filter(self, name, value):
         if isinstance(value, str):
             paths = value
             depth = -1
@@ -387,7 +484,7 @@ class TDateRangeIndex(BaseIndex):
             f"{self.index.id}2": _epoch(until),
         }
 
-    def get_query(self, name, value):
+    def get_ts_filter(self, name, value):
         """``effectiveRange=DateTime()`` means "published at that moment"."""
         query = self._normalize_query(value)
         moment = _epoch(query)

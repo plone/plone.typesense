@@ -72,9 +72,15 @@ class QueryAssembler:
         return query, ",".join(sort_on)
 
     def __call__(self, dquery):
-        """Return the Typesense search parameters for a Plone query."""
+        """Return the Typesense search parameters for a Plone query.
+
+        Each index contributes a fragment through ``get_ts_query``; this
+        merges them into the one flat parameter set Typesense takes.
+        """
         filters = []
-        text_terms = {}
+        terms = []
+        fields = []  # ordered [(field, weight)], deduplicated
+        extras = {}
         catalog = self.catalog._catalog
         idxs = catalog.indexes.keys()
         ts_only_indexes = get_ts_only_indexes()
@@ -92,56 +98,65 @@ class QueryAssembler:
             if index is None:
                 continue
             try:
-                qq = index.get_query(key, value)
+                part = index.get_ts_query(key, value)
             except Exception:  # NOQA W0703
                 log.warning(
-                    "Could not build a Typesense filter for %s=%r", key, value,
+                    "Could not build Typesense search parameters for %s=%r",
+                    key,
+                    value,
                     exc_info=True,
                 )
                 continue
-            if not qq:
+            if not part:
                 continue
-            if index.filter_query:
-                filters.append(qq)
-            else:
-                text_terms[key] = qq
+            if part.get("filter_by"):
+                filters.append(part["filter_by"])
+            if part.get("q"):
+                if part["q"] not in terms:
+                    terms.append(part["q"])
+                self._merge_query_by(fields, part)
+            for extra in ("infix",):
+                if part.get(extra):
+                    extras[extra] = part[extra]
 
-        params = {"q": "*", "query_by": ",".join(self._query_by(text_terms))}
-        if text_terms:
-            params["q"] = self._search_term(text_terms)
+        params = {
+            # Typesense requires query_by even for the match-everything q=*,
+            # and rejects the search outright if it names a field the
+            # collection does not have.
+            "q": " ".join(terms) if terms else "*",
+            "query_by": ",".join(f for f, _w in fields)
+            if fields
+            else ",".join(DEFAULT_QUERY_BY),
+        }
+        weights = [w for _f, w in fields]
+        if fields and any(w != "1" for w in weights):
+            params["query_by_weights"] = ",".join(weights)
         if filters:
             params["filter_by"] = " && ".join(
                 f"({f})" if len(filters) > 1 else f for f in filters
             )
+        params.update(extras)
         return params
 
-    def _search_term(self, text_terms):
-        """Reduce the queried text indexes to the single ``q`` Typesense takes.
+    @staticmethod
+    def _merge_query_by(fields, part):
+        """Fold one index's query_by (and weights) into the running list.
 
-        Plone can ask for different text in different indexes; Typesense
-        cannot express that, so the terms are joined. In practice a Plone
-        query carries one, ``SearchableText``.
+        ``query_by_weights`` has to stay the same length as ``query_by``, so
+        the two are carried together as pairs.
         """
-        if len(text_terms) == 1:
-            return next(iter(text_terms.values()))
-        ordered = sorted(
-            text_terms.items(),
-            key=lambda item: (item[0] != "SearchableText", item[0]),
-        )
-        seen = []
-        for _name, term in ordered:
-            if term not in seen:
-                seen.append(term)
-        return " ".join(seen)
-
-    def _query_by(self, text_terms):
-        """The fields ``q`` is matched against.
-
-        Typesense requires ``query_by`` even for the match-everything ``q=*``,
-        and rejects the whole search if it names a field the collection does
-        not have — so only the fields actually queried are listed.
-        """
-        return list(text_terms) if text_terms else list(DEFAULT_QUERY_BY)
+        names = [n.strip() for n in part.get("query_by", "").split(",") if n.strip()]
+        weights = [
+            w.strip() for w in str(part.get("query_by_weights", "")).split(",")
+            if w.strip()
+        ]
+        seen = {name for name, _weight in fields}
+        for position, name in enumerate(names):
+            if name in seen:
+                continue
+            weight = weights[position] if position < len(weights) else "1"
+            fields.append((name, weight))
+            seen.add(name)
 
 
 #: The name the ZCML registration and the tests use.

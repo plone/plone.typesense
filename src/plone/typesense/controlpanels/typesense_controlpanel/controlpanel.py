@@ -81,12 +81,60 @@ class ITypesenseControlpanel(Interface):
             "Typesense connection timeout",
         ),
         description=_(
-            "Connection timeout in milliseconds",
+            "Connection timeout in seconds. It is passed straight to the "
+            "client; the old default of 300 was documented as milliseconds "
+            "but used as a five minute timeout.",
         ),
         required=False,
-        default=300,
+        default=10,
         # defaultFactory=get_default_timeout,
         readonly=False,
+    )
+
+    additional_nodes = schema.Text(
+        title=_(
+            u"Additional Typesense nodes",
+        ),
+        description=_(
+            u"One node per line as host:port:protocol. The client fails over "
+            u"between all nodes, so list the rest of the cluster here.",
+        ),
+        default=u"",
+        required=False,
+    )
+
+    num_retries = schema.Int(
+        title=_(
+            u"Number of retries",
+        ),
+        description=_(
+            u"How many times a failed request is retried before giving up.",
+        ),
+        default=3,
+        required=False,
+    )
+
+    retry_interval_seconds = schema.Float(
+        title=_(
+            u"Retry interval (seconds)",
+        ),
+        description=_(
+            u"How long to wait between retries.",
+        ),
+        default=1.0,
+        required=False,
+    )
+
+    healthcheck_interval_seconds = schema.Int(
+        title=_(
+            u"Health check interval (seconds)",
+        ),
+        description=_(
+            u"How long a node stays marked unhealthy before it is tried "
+            u"again.",
+        ),
+        default=60,
+        required=False,
     )
 
     ts_schema = schema.JSONField(
@@ -174,6 +222,51 @@ class ITypesenseControlpanel(Interface):
         required=False,
         default=False,
         readonly=False,
+    )
+
+    highlight_start_tag = schema.TextLine(
+        title=_(
+            u'Highlight start tag',
+        ),
+        description=_(
+            u'Markup put before each matched term in a result snippet.',
+        ),
+        default=u"<mark>",
+        required=False,
+    )
+
+    highlight_end_tag = schema.TextLine(
+        title=_(
+            u'Highlight end tag',
+        ),
+        description=_(
+            u'Markup put after each matched term in a result snippet.',
+        ),
+        default=u"</mark>",
+        required=False,
+    )
+
+    highlight_fields = schema.List(
+        title=_(
+            u'Highlight fields',
+        ),
+        description=_(
+            u'Which fields Typesense returns snippets for. One per line.',
+        ),
+        value_type=schema.TextLine(title=u"field"),
+        default=["Title", "Description", "SearchableText"],
+        required=False,
+    )
+
+    highlight_threshold = schema.Int(
+        title=_(
+            u'Highlight snippet length',
+        ),
+        description=_(
+            u'How many characters of snippet to keep per result.',
+        ),
+        default=250,
+        required=False,
     )
 
     bulk_size = schema.Int(

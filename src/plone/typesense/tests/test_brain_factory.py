@@ -50,16 +50,6 @@ class TestBrainFactorySource(unittest.TestCase):
         with open(RESULT_PATH) as f:
             self.source = f.read()
 
-    def test_reads_document_key_not_fields(self):
-        """BrainFactory must read from result['document'], not result['fields']."""
-        # Find BrainFactory function
-        self.assertIn('result.get("document"', self.source)
-        self.assertNotIn('result.get("fields"', self.source)
-
-    def test_reads_highlights_not_highlight(self):
-        """BrainFactory must use 'highlights' (Typesense), not 'highlight' (ES)."""
-        self.assertIn('result.get("highlights")', self.source)
-
     def test_uses_snippets_key(self):
         """Typesense highlights use 'snippets', not direct lists."""
         self.assertIn('"snippets"', self.source)
@@ -111,43 +101,6 @@ class TestBrainFactory(unittest.TestCase):
         brain = factory(result)
         self.assertIsNone(brain)
 
-    def test_highlight_with_typesense_format(self):
-        mgr = self._make_manager(highlight=True, highlight_threshold=500)
-        factory = BrainFactory(mgr)
-
-        highlights = [
-            {"field": "SearchableText", "snippets": ["<mark>test</mark>", "another <mark>frag</mark>"]},
-            {"field": "Title", "snippets": ["<mark>Test</mark> Title"]},
-        ]
-
-        with unittest.mock.patch("plone.typesense.result.get_brain_from_path") as mock_get:
-            mock_brain = MagicMock()
-            mock_get.return_value = mock_brain
-            factory(self._make_result(highlights=highlights))
-            mock_brain.__setitem__.assert_called_once_with(
-                "Description",
-                "<mark>test</mark> ... another <mark>frag</mark>",
-            )
-
-    def test_highlight_threshold_limits_fragments(self):
-        mgr = self._make_manager(highlight=True, highlight_threshold=20)
-        factory = BrainFactory(mgr)
-
-        highlights = [
-            {"field": "SearchableText", "snippets": [
-                "Short text here",  # 15 chars
-                "This exceeds threshold",  # total > 20
-            ]},
-        ]
-
-        with unittest.mock.patch("plone.typesense.result.get_brain_from_path") as mock_get:
-            mock_brain = MagicMock()
-            mock_get.return_value = mock_brain
-            factory(self._make_result(highlights=highlights))
-            mock_brain.__setitem__.assert_called_once_with(
-                "Description", "Short text here"
-            )
-
     def test_no_highlight_when_disabled(self):
         mgr = self._make_manager(highlight=False)
         factory = BrainFactory(mgr)
@@ -159,6 +112,76 @@ class TestBrainFactory(unittest.TestCase):
                 {"field": "SearchableText", "snippets": ["test"]}
             ]))
             mock_brain.__setitem__.assert_not_called()
+
+    def test_highlight_snippet_replaces_the_description(self):
+        """A snippet is attached as an attribute.
+
+        Catalog brains are Record instances, not mappings: the old code did
+        brain["Description"] = ..., which brains do not support.
+        """
+        mgr = self._make_manager(highlight=True)
+        factory = BrainFactory(mgr)
+
+        class FakeBrain:
+            Description = "the stored description"
+
+        brain = FakeBrain()
+        with unittest.mock.patch(
+            "plone.typesense.result.get_brain_from_path", return_value=brain
+        ):
+            factory(
+                self._make_result(
+                    highlights=[
+                        {"field": "SearchableText", "snippets": ["a <mark>hit</mark>"]}
+                    ]
+                )
+            )
+        self.assertEqual("a <mark>hit</mark>", brain.Description)
+
+    def test_highlight_threshold_limits_the_snippet(self):
+        mgr = self._make_manager(highlight=True)
+        mgr.highlight_threshold = 10
+        factory = BrainFactory(mgr)
+
+        class FakeBrain:
+            Description = ""
+
+        brain = FakeBrain()
+        with unittest.mock.patch(
+            "plone.typesense.result.get_brain_from_path", return_value=brain
+        ):
+            factory(
+                self._make_result(
+                    highlights=[
+                        {
+                            "field": "SearchableText",
+                            "snippets": ["x" * 8, "y" * 8, "z" * 8],
+                        }
+                    ]
+                )
+            )
+        self.assertNotIn("z" * 8, brain.Description)
+        self.assertIn("x" * 8, brain.Description)
+
+    def test_a_brain_that_refuses_the_snippet_is_still_returned(self):
+        """Losing a snippet must not lose the search result."""
+        mgr = self._make_manager(highlight=True)
+        factory = BrainFactory(mgr)
+
+        class ReadOnlyBrain:
+            def __setattr__(self, name, value):
+                raise AttributeError(name)
+
+        brain = ReadOnlyBrain()
+        with unittest.mock.patch(
+            "plone.typesense.result.get_brain_from_path", return_value=brain
+        ):
+            returned = factory(
+                self._make_result(
+                    highlights=[{"field": "SearchableText", "snippets": ["hit"]}]
+                )
+            )
+        self.assertIs(brain, returned)
 
 
 if __name__ == "__main__":

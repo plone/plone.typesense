@@ -9,7 +9,21 @@ from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from zope.component import getUtility
 
 
-class TypesenseInfo(Service):
+class _TypesenseService(Service):
+    """Base for this package's REST endpoints.
+
+    plone.restapi's Service takes context and request from the publisher, so
+    the class itself has no __init__ and cannot be constructed directly. That
+    makes it awkward to call from anything other than a request — an upgrade
+    step, or a test — so this adds one.
+    """
+
+    def __init__(self, context, request):
+        self.context = context
+        self.request = request
+
+
+class TypesenseInfo(_TypesenseService):
     """GET @typesense-info — connection status, collection info, doc counts."""
 
     def reply(self):
@@ -36,7 +50,7 @@ class TypesenseInfo(Service):
                 "port": ts_connector.get_port,
                 "protocol": ts_connector.get_protocol,
             }
-        except (typesense.exceptions.TypesenseClientError, ConnectionError, TimeoutError) as e:
+        except Exception as e:  # noQA - report any failure, do not raise
             result["connection"] = {
                 "status": "error",
                 "message": str(e),
@@ -60,9 +74,9 @@ class TypesenseInfo(Service):
                 aliased_name = ts_connector._get_current_aliased_collection_name()
                 if aliased_name:
                     result["collection"]["aliased_name"] = aliased_name
-            except (typesense.exceptions.TypesenseClientError, ConnectionError, TimeoutError):
+            except Exception:  # noQA - the alias is optional information
                 pass
-        except (typesense.exceptions.TypesenseClientError, ConnectionError, TimeoutError) as e:
+        except Exception as e:  # noQA - a missing collection is reportable
             result["collection"] = {
                 "name": collection_name,
                 "status": "not_found",
@@ -72,7 +86,7 @@ class TypesenseInfo(Service):
         return result
 
 
-class TypesenseExtractData(Service):
+class TypesenseExtractData(_TypesenseService):
     """GET @typesense-extractdata — extract indexable data for a given object."""
 
     def reply(self):
@@ -119,7 +133,7 @@ class TypesenseExtractData(Service):
         }
 
 
-class _MaintenanceService(Service):
+class _MaintenanceService(_TypesenseService):
     """A POST endpoint running one bulk Typesense operation.
 
     All three used to carry their own copy of the reindex and UID-diff loops;
@@ -128,6 +142,15 @@ class _MaintenanceService(Service):
 
     #: The endpoint name, used in the @id of the reply.
     name = ""
+
+    #: The REST response uses ``*_count`` names; maintenance uses the short
+    #: ones. Translating here keeps the published API stable.
+    RESULT_KEYS = {
+        "indexed": "indexed_count",
+        "deleted": "deleted_count",
+        "missing": "missing_count",
+        "orphans": "orphan_count",
+    }
 
     def run(self, connector):
         raise NotImplementedError
@@ -144,11 +167,9 @@ class _MaintenanceService(Service):
             }
         try:
             results = self.run(connector)
-        except (
-            typesense.exceptions.TypesenseClientError,
-            ConnectionError,
-            TimeoutError,
-        ) as exc:
+        except Exception as exc:  # noQA - the endpoint reports, never 500s raw
+            # Not just typesense's own exceptions: an unreachable host fails
+            # in the HTTP layer, well before the client can classify it.
             log.exception("Error during %s", self.name)
             self.request.response.setStatus(500)
             return {
@@ -157,11 +178,13 @@ class _MaintenanceService(Service):
                     "message": str(exc),
                 }
             }
-        return {
+        reply = {
             "@id": f"{self.context.absolute_url()}/{self.name}",
             "status": "ok",
-            **results,
         }
+        for key, value in results.items():
+            reply[self.RESULT_KEYS.get(key, key)] = value
+        return reply
 
 
 class TypesenseConvert(_MaintenanceService):

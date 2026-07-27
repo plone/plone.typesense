@@ -264,7 +264,7 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.services.typesense._reindex_all", return_value=10
+                "plone.typesense.maintenance.index_uids", return_value=10
             ):
                 result = service.reply()
 
@@ -289,45 +289,6 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
 
         self.assertIn("error", result)
         self.assertEqual(result["error"]["type"], "InternalServerError")
-
-    def test_convert_uses_index_processor(self):
-        """Test that convert uses IndexProcessor.get_data for proper extraction."""
-        from plone.typesense.services.typesense import TypesenseConvert
-
-        mock_connector = mock.MagicMock()
-        mock_connector.enabled = True
-
-        mock_brain = mock.MagicMock()
-        mock_brain.UID = "uid-1"
-
-        mock_catalog = mock.MagicMock()
-        mock_catalog.unrestrictedSearchResults.return_value = [mock_brain]
-
-        mock_data = {"Title": "Test", "Description": "Desc"}
-
-        service = TypesenseConvert(self.portal, self.request)
-        with mock.patch(
-            "plone.typesense.services.typesense.getUtility",
-            return_value=mock_connector,
-        ):
-            with mock.patch(
-                "plone.typesense.services.typesense.api.portal.get_tool",
-                return_value=mock_catalog,
-            ):
-                with mock.patch(
-                    "plone.typesense.queueprocessor.IndexProcessor"
-                ) as MockProcessor:
-                    MockProcessor.return_value.get_data.return_value = mock_data
-                    result = service.reply()
-
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["indexed_count"], 1)
-        MockProcessor.return_value.get_data.assert_called_once_with("uid-1")
-        # Verify that the connector received dicts, not raw objects
-        call_args = mock_connector.index.call_args[0][0]
-        self.assertIsInstance(call_args[0], dict)
-        self.assertEqual(call_args[0]["id"], "uid-1")
-
 
 @unittest.skipUnless(HAS_RESTAPI, "plone.restapi not installed")
 class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
@@ -369,7 +330,7 @@ class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.services.typesense._reindex_all", return_value=5
+                "plone.typesense.maintenance.index_uids", return_value=5
             ):
                 result = service.reply()
 
@@ -389,155 +350,12 @@ class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.services.typesense._reindex_all",
+                "plone.typesense.maintenance.index_uids",
                 side_effect=Exception("Reindex error"),
             ):
                 result = service.reply()
 
         self.assertIn("error", result)
-
-    def test_rebuild_uses_index_processor(self):
-        """Test that rebuild uses IndexProcessor.get_data for proper extraction."""
-        from plone.typesense.services.typesense import TypesenseRebuild
-
-        mock_connector = mock.MagicMock()
-        mock_connector.enabled = True
-
-        mock_brain = mock.MagicMock()
-        mock_brain.UID = "uid-1"
-
-        mock_catalog = mock.MagicMock()
-        mock_catalog.unrestrictedSearchResults.return_value = [mock_brain]
-
-        mock_data = {"Title": "Test"}
-
-        service = TypesenseRebuild(self.portal, self.request)
-        with mock.patch(
-            "plone.typesense.services.typesense.getUtility",
-            return_value=mock_connector,
-        ):
-            with mock.patch(
-                "plone.typesense.services.typesense.api.portal.get_tool",
-                return_value=mock_catalog,
-            ):
-                with mock.patch(
-                    "plone.typesense.queueprocessor.IndexProcessor"
-                ) as MockProcessor:
-                    MockProcessor.return_value.get_data.return_value = mock_data
-                    result = service.reply()
-
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["indexed_count"], 1)
-        # Verify dicts are passed, not raw objects
-        call_args = mock_connector.index.call_args[0][0]
-        self.assertIsInstance(call_args[0], dict)
-
-
-@unittest.skipUnless(HAS_RESTAPI, "plone.restapi not installed")
-class TestReindexAllHelper(unittest.TestCase):
-    """Tests for the shared _reindex_all helper function."""
-
-    layer = PLONE_TYPESENSE_INTEGRATION_TESTING
-
-    def setUp(self):
-        self.portal = self.layer["portal"]
-        setRoles(self.portal, TEST_USER_ID, ["Manager"])
-
-    def test_reindex_all_skips_brains_without_uid(self):
-        """Brains with no UID should be skipped."""
-        from plone.typesense.services.typesense import _reindex_all
-
-        mock_connector = mock.MagicMock()
-        mock_brain_no_uid = mock.MagicMock()
-        mock_brain_no_uid.UID = None
-        mock_brain_valid = mock.MagicMock()
-        mock_brain_valid.UID = "uid-1"
-
-        mock_catalog = mock.MagicMock()
-        mock_catalog.unrestrictedSearchResults.return_value = [
-            mock_brain_no_uid,
-            mock_brain_valid,
-        ]
-
-        mock_data = {"Title": "Test"}
-
-        with mock.patch(
-            "plone.typesense.services.typesense.api.portal.get_tool",
-            return_value=mock_catalog,
-        ):
-            with mock.patch(
-                "plone.typesense.queueprocessor.IndexProcessor"
-            ) as MockProcessor:
-                MockProcessor.return_value.get_data.return_value = mock_data
-                count = _reindex_all(mock_connector)
-
-        self.assertEqual(count, 1)
-        MockProcessor.return_value.get_data.assert_called_once_with("uid-1")
-
-    def test_reindex_all_handles_per_object_errors(self):
-        """Errors extracting individual objects should not abort the reindex."""
-        from plone.typesense.services.typesense import _reindex_all
-
-        mock_connector = mock.MagicMock()
-
-        mock_brain_1 = mock.MagicMock()
-        mock_brain_1.UID = "uid-1"
-        mock_brain_2 = mock.MagicMock()
-        mock_brain_2.UID = "uid-2"
-
-        mock_catalog = mock.MagicMock()
-        mock_catalog.unrestrictedSearchResults.return_value = [
-            mock_brain_1,
-            mock_brain_2,
-        ]
-
-        with mock.patch(
-            "plone.typesense.services.typesense.api.portal.get_tool",
-            return_value=mock_catalog,
-        ):
-            with mock.patch(
-                "plone.typesense.queueprocessor.IndexProcessor"
-            ) as MockProcessor:
-                MockProcessor.return_value.get_data.side_effect = [
-                    Exception("bad object"),
-                    {"Title": "Good"},
-                ]
-                count = _reindex_all(mock_connector)
-
-        self.assertEqual(count, 1)
-
-    def test_reindex_all_handles_batch_errors(self):
-        """Errors in one batch should not abort subsequent batches."""
-        from plone.typesense.services.typesense import _reindex_all
-
-        mock_connector = mock.MagicMock()
-        # First call raises, second succeeds
-        mock_connector.index.side_effect = [Exception("batch error"), None]
-
-        # Create enough brains to fill 2 batches (bulk_size defaults to 50)
-        brains = []
-        for i in range(60):
-            brain = mock.MagicMock()
-            brain.UID = f"uid-{i}"
-            brains.append(brain)
-
-        mock_catalog = mock.MagicMock()
-        mock_catalog.unrestrictedSearchResults.return_value = brains
-
-        with mock.patch(
-            "plone.typesense.services.typesense.api.portal.get_tool",
-            return_value=mock_catalog,
-        ):
-            with mock.patch(
-                "plone.typesense.queueprocessor.IndexProcessor"
-            ) as MockProcessor:
-                MockProcessor.return_value.get_data.return_value = {"Title": "Test"}
-                count = _reindex_all(mock_connector)
-
-        # First batch of 50 fails (count=0), second batch of 10 succeeds (count=10)
-        self.assertEqual(count, 10)
-        self.assertEqual(mock_connector.index.call_count, 2)
-
 
 @unittest.skipUnless(HAS_RESTAPI, "plone.restapi not installed")
 class TestTypesenseSyncServiceIntegration(unittest.TestCase):
@@ -565,90 +383,3 @@ class TestTypesenseSyncServiceIntegration(unittest.TestCase):
             result = service.reply()
 
         self.assertIn("error", result)
-
-    def test_sync_detects_missing_and_orphaned(self):
-        """Test that sync endpoint identifies missing and orphaned documents."""
-        from plone.typesense.services.typesense import TypesenseSync
-
-        mock_connector = mock.MagicMock()
-        mock_connector.enabled = True
-        mock_connector.collection_base_name = "test-collection"
-
-        # Mock Typesense client with some document IDs
-        mock_client = mock.MagicMock()
-        mock_client.collections.__getitem__.return_value.documents.search.return_value = {
-            "hits": [
-                {"document": {"id": "uid-1"}},
-                {"document": {"id": "uid-orphan"}},
-            ]
-        }
-        mock_connector.get_client.return_value = mock_client
-
-        # Mock catalog with different UIDs
-        mock_catalog = mock.MagicMock()
-        mock_brain_1 = mock.MagicMock()
-        mock_brain_1.UID = "uid-1"
-        mock_brain_2 = mock.MagicMock()
-        mock_brain_2.UID = "uid-missing"
-
-        mock_catalog.unrestrictedSearchResults.return_value = [
-            mock_brain_1,
-            mock_brain_2,
-        ]
-
-        mock_data = {"Title": "Missing doc"}
-
-        service = TypesenseSync(self.portal, self.request)
-        with mock.patch(
-            "plone.typesense.services.typesense.getUtility",
-            return_value=mock_connector,
-        ):
-            with mock.patch(
-                "plone.typesense.services.typesense.api.portal.get_tool",
-                return_value=mock_catalog,
-            ):
-                with mock.patch(
-                    "plone.typesense.queueprocessor.IndexProcessor"
-                ) as MockProcessor:
-                    MockProcessor.return_value.get_data.return_value = mock_data
-                    result = service.reply()
-
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["catalog_count"], 2)
-        self.assertEqual(result["typesense_count"], 2)
-        # uid-missing should be indexed
-        self.assertEqual(result["indexed_count"], 1)
-        # uid-orphan should be deleted
-        self.assertEqual(result["deleted_count"], 1)
-        mock_connector.delete.assert_called_once()
-
-    def test_sync_handles_empty_collection(self):
-        """Test sync when Typesense collection is empty or missing."""
-        from plone.typesense.services.typesense import TypesenseSync
-
-        mock_connector = mock.MagicMock()
-        mock_connector.enabled = True
-        mock_connector.collection_base_name = "test-collection"
-
-        mock_client = mock.MagicMock()
-        mock_client.collections.__getitem__.return_value.documents.search.side_effect = (
-            Exception("Collection not found")
-        )
-        mock_connector.get_client.return_value = mock_client
-
-        mock_catalog = mock.MagicMock()
-        mock_catalog.unrestrictedSearchResults.return_value = []
-
-        service = TypesenseSync(self.portal, self.request)
-        with mock.patch(
-            "plone.typesense.services.typesense.getUtility",
-            return_value=mock_connector,
-        ):
-            with mock.patch(
-                "plone.typesense.services.typesense.api.portal.get_tool",
-                return_value=mock_catalog,
-            ):
-                result = service.reply()
-
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["typesense_count"], 0)

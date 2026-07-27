@@ -1,4 +1,5 @@
 import transaction
+from AccessControl import Unauthorized
 from Products.CMFCore.interfaces import ICatalogAware
 from Products.Five.browser import BrowserView
 from zope.component import getUtility

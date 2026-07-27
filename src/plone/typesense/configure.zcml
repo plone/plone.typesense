@@ -36,6 +36,26 @@
       post_handler=".setuphandlers.uninstall"
       />
 
+  <genericsetup:upgradeStep
+      source="1"
+      destination="2"
+      title="Reimport the control panel registry records"
+      description="Picks up new or changed Typesense control panel settings."
+      handler=".upgrades.upgrade_to_2"
+      sortkey="1"
+      profile="plone.typesense:default"
+      />
+
+  <genericsetup:upgradeStep
+      source="*"
+      destination="2"
+      title="Reload the whole plone.typesense profile"
+      description="Use this to recover an installation with stale profile data."
+      handler=".upgrades.reload_profile"
+      sortkey="2"
+      profile="plone.typesense:default"
+      />
+
   <utility
       factory=".setuphandlers.HiddenProfiles"
       name="plone.typesense-hiddenprofiles"
@@ -47,9 +67,25 @@
 
   <include package=".controlpanels" />
 
+  <include package=".services" />
 
   <include package=".global_utilities" />
 
+  <!-- Routes catalog searches to Typesense. Must come after .global_utilities
+       so the connector utility exists by the time a patched search runs. -->
+  <include package=".patches" />
+
+  <!-- The read path: browser/search.py and the REST services look this up. -->
+  <utility
+      factory=".manager.TypesenseManager"
+      provides=".interfaces.ITypesenseManager"
+      />
+
+  <adapter
+      factory=".query.QueryAssembler"
+      provides=".interfaces.IQueryAssembler"
+      for="zope.interface.Interface .interfaces.ITypesenseManager"
+      />
 
   <!--
     The whole content lifecycle reaches Typesense through this utility:

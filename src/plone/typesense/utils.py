@@ -20,9 +20,13 @@ DEFAULT_TS_ONLY_INDEXES = frozenset({"Title", "Description", "SearchableText"})
 
 
 def get_settings():
-    """Return ITypesenseControlpanel values."""
-    registry = getUtility(IRegistry)
+    """Return ITypesenseControlpanel values, or None if they are unavailable.
+
+    The registry itself may be missing — during site creation, or outside a
+    Plone site — so the lookup has to be inside the guard too.
+    """
     try:
+        registry = getUtility(IRegistry)
         settings = registry.forInterface(
             ITypesenseControlpanel, check=False, prefix=REGISTRY_PREFIX
         )

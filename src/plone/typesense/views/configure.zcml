@@ -6,11 +6,47 @@
 
  <!-- -*- extra stuff goes here -*- -->
 
+  <!--
+    These three rebuild or drop the Typesense collection for the whole site,
+    so they are cmf.ManagePortal, not zope2.View, and they check the CSRF
+    authenticator before doing anything.
+  -->
+
   <browser:page
     name="typesense-reindex-collection"
-    for="*"
+    for="Products.CMFPlone.interfaces.IPloneSiteRoot"
     class=".typesense_reindex_collection.TypesenseReindexCollection"
     template="typesense_reindex_collection.pt"
+    permission="cmf.ManagePortal"
+    layer="plone.typesense.interfaces.IPloneTypesenseLayer"
+    />
+
+  <browser:page
+    name="typesense-sync"
+    for="Products.CMFPlone.interfaces.IPloneSiteRoot"
+    class=".typesense_sync.TypesenseSync"
+    template="typesense_sync.pt"
+    permission="cmf.ManagePortal"
+    layer="plone.typesense.interfaces.IPloneTypesenseLayer"
+    />
+
+  <browser:page
+    name="typesense-convert"
+    for="Products.CMFPlone.interfaces.IPloneSiteRoot"
+    class=".typesense_convert.TypesenseConvert"
+    template="typesense_convert.pt"
+    permission="cmf.ManagePortal"
+    layer="plone.typesense.interfaces.IPloneTypesenseLayer"
+    />
+
+  <!--
+    Read only: hands the current user a search-only key scoped to their own
+    permissions, so a browser client can query Typesense directly.
+  -->
+  <browser:page
+    name="typesense-scoped-search-key"
+    for="*"
+    class=".scoped_search_key.ScopedSearchKeyView"
     permission="zope2.View"
     layer="plone.typesense.interfaces.IPloneTypesenseLayer"
     />

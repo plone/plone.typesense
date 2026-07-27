@@ -173,6 +173,34 @@ class ITypesenseControlpanel(Interface):
         readonly=False,
     )
 
+    search_api_key = schema.TextLine(
+        title=_(
+            u'Typesense search-only API key',
+        ),
+        description=_(
+            u'Optional. A search-only key is required by '
+            u'@@typesense-scoped-search-key, which hands browser clients a key '
+            u'scoped to their own permissions. Never put the admin key here.',
+        ),
+        default=u"",
+        required=False,
+    )
+
+    directives.widget(raise_search_exception=SingleCheckBoxBoolFieldWidget)
+    raise_search_exception = schema.Bool(
+        title=_(
+            u'Raise search exceptions',
+        ),
+        description=_(
+            u'By default a failing Typesense search is logged and the query '
+            u'falls back to portal_catalog, so the site keeps working. Enable '
+            u'this while developing to see the error instead.',
+        ),
+        required=False,
+        default=False,
+        readonly=False,
+    )
+
 
 class TypesenseControlpanel(RegistryEditForm):
     schema = ITypesenseControlpanel

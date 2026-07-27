@@ -22,45 +22,38 @@ class TypesenseManager:
     def catalog(self):
         return api.portal.get_tool("portal_catalog")
 
+    def _setting(self, name, default):
+        """Read one control panel record, falling back to ``default``."""
+        settings = utils.get_settings()
+        value = getattr(settings, name, None) if settings is not None else None
+        return default if value is None else value
+
     @property
     def enabled(self):
-        try:
-            return api.portal.get_registry_record(
-                "plone.typesense.typesense_controlpanel.enabled"
-            )
-        except api.exc.InvalidParameterError:
-            value = False
-        return value
+        return bool(self._setting("enabled", False))
 
-    # XXX
-    def get_record_by_path(self, path: str) -> dict:
-        body = {"query": {"match": {"path.path": path}}}
-        results = self.connection.search(index=self.index_name, body=body)
-        hits = results.get("hits", {}).get("hits", [])
-        record = hits[0]["_source"] if hits else {}
-        return record
+    #: ``active`` is what the catalog patches and search_results() ask for.
+    #: It is the same question as ``enabled`` today; it stays a separate name
+    #: because a future health check belongs here, not in the control panel.
+    active = enabled
 
     @property
     def bulk_size(self) -> int:
         """Bulk size of TypeSense calls."""
-        try:
-            value = api.portal.get_registry_record(
-                "bulk_size", interfaces.ITypesenseSettings, 50
-            )
-        except KeyError:
-            value = 50
-        return value
+        return int(self._setting("bulk_size", 50))
 
     @property
     def highlight(self):
         """Is search highlighting enabled in the control panel."""
-        try:
-            value = api.portal.get_registry_record(
-                "highlight", interfaces.ITypesenseSettings, False
-            )
-        except KeyError:
-            value = False
-        return value
+        return bool(self._setting("highlight", False))
+
+    @property
+    def raise_search_exception(self) -> bool:
+        """Let search errors propagate instead of falling back to the catalog.
+
+        Off by default: a Typesense outage must not take the site down.
+        """
+        return bool(self._setting("raise_search_exception", False))
 
     def search(self, query: dict, factory=None, **query_params) -> LazyMap:
         """
@@ -77,16 +70,19 @@ class TypesenseManager:
     def search_results(self, request=None, check_perms=False, **kw):
         # Make sure any pending index tasks have been processed
         processQueue()
-        if not (self.active and utils.get_ts_only_indexes().intersection(kw.keys())):
+
+        # The query can arrive either as a dict in `request` or as keywords,
+        # so merge both before deciding where it has to go.
+        query = request.copy() if isinstance(request, dict) else {}
+        query.update(kw)
+
+        if not (self.active and utils.get_ts_only_indexes().intersection(query)):
             method = (
                 self.catalog._old_searchResults
                 if check_perms
                 else self.catalog._old_unrestrictedSearchResults
             )
             return method(request, **kw)
-
-        query = request.copy() if isinstance(request, dict) else {}
-        query.update(kw)
 
         if check_perms:
             show_inactive = query.get("show_inactive", False)

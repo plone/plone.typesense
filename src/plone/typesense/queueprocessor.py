@@ -49,15 +49,18 @@ class IndexProcessor:
 
     def ts_index(self, objects):
         """index objects in Typesense"""
-        from pprint import pprint
-        pprint(objects)
+        log.debug("ts_index: %r", objects)
         self.ts_connector.index(objects)
 
     def ts_update(self, objects):
         """update indexed objects in Typesense"""
-        from pprint import pprint
-        pprint(objects)
+        log.debug("ts_update: %r", objects)
         self.ts_connector.update(objects)
+
+    def ts_delete(self, uuids):
+        """delete documents from Typesense"""
+        log.debug("ts_delete: %r", uuids)
+        self.ts_connector.delete(uuids)
 
     @property
     def catalog(self):
@@ -94,8 +97,6 @@ class IndexProcessor:
         if not obj:
             log.warning(f"could not find obj for: {uuid}")
             return index_data
-        else:
-            print(f"found obj: {obj.id}")
         wrapped_object = self.wrap_object(obj)
         attributes = attributes if attributes else self.all_attributes
         catalog = self.catalog
@@ -139,7 +140,7 @@ class IndexProcessor:
         # if additional_providers:
         #     for _, adapter in additional_providers:
         #         index_data.update(adapter(catalog, index_data))
-        print(f"index_data:\n {index_data}")
+        log.debug("index_data for %s: %r", uuid, index_data)
         return index_data
 
     def _clean_up(self):
@@ -194,26 +195,26 @@ class IndexProcessor:
             attributes = self.all_attributes
             is_reindex = False
         else:
-            attributes = {att for att in attributes} if attributes else set()
-            is_reindex = attributes and attributes != self.all_attributes
+            attributes = set(attributes) if attributes else set()
+            is_reindex = bool(attributes) and attributes != self.all_attributes
         data = self.get_data(uuid, attributes)
         blob_data = self.get_blob_data(uuid, obj)
+        # Something queued for removal and then indexed again is staying.
+        actions.unindex.pop(uuid, None)
         if is_reindex and uuid in actions.index:
             # Reindexing something that was not processed yet
             actions.index[uuid].update(data)
             return
-        elif is_reindex:
-            # Simple reindexing
-            actions.reindex[uuid] = data
+        if is_reindex:
+            # Partial reindexes accumulate: a single workflow transition
+            # queues one per index (review_state, allowedRolesAndUsers, ...)
+            # and each carries only its own value, so replacing here would
+            # drop every attribute but the last.
+            actions.reindex.setdefault(uuid, {}).update(data)
             actions.index_blobs[uuid] = blob_data
             return
-        elif uuid in actions.reindex:
-            # Remove from reindex
-            actions.reindex.pop(uuid)
-
-        elif uuid in actions.unindex:
-            # Remove from unindex
-            actions.unindex.pop(uuid)
+        # A full index supersedes any pending partial reindex.
+        actions.reindex.pop(uuid, None)
         actions.index[uuid] = data
         actions.index_blobs[uuid] = blob_data
 
@@ -221,22 +222,30 @@ class IndexProcessor:
         """queue a reindex operation for the given object and attributes"""
         if not self.active:
             return
-        print(f"reindex: {obj.id}: {attributes}")
+        log.debug("reindex: %s: %r", obj.id, attributes)
         self.index(obj, attributes)
 
     def unindex(self, obj):
         """queue an unindex operation for the given object"""
         if not self.active:
             return
-        print(f"unindex: {obj.id}")
+        actions = self.actions
+        uuid, path = self._uuid_path(obj)
+        actions.uuid_path[uuid] = path
+        # Anything queued for (re)indexing is moot once the object is gone.
+        actions.index.pop(uuid, None)
+        actions.reindex.pop(uuid, None)
+        actions.index_blobs.pop(uuid, None)
+        actions.unindex[uuid] = path
+        log.debug("unindex: %s (%s)", uuid, path)
 
-    def begin(self,):
+    def begin(self):
         """called before processing of the queue is started"""
-        print(f"begin()")
+        log.debug("begin()")
 
     def commit(self, wait=None):
         """called after processing of the queue has ended"""
-        print("commit()")
+        log.debug("commit()")
         self.commit_ts()
 
     def commit_ts(self, wait=None):
@@ -247,20 +256,20 @@ class IndexProcessor:
         items = len(actions) if actions else 0
         if self.ts_client and items:
             ts_data = {}
-            from pprint import pprint
-            data = actions.all()
-            pprint(data)
-            for action, uuid, payload in data:
+            for action, uuid, payload in actions.all():
+                if action == "delete":
+                    # A delete only needs the document id.
+                    ts_data.setdefault(action, []).append(uuid)
+                    continue
                 payload = self._prepare_for_typesense(uuid, payload)
-                pprint(payload)
-                if action not in ts_data:
-                    ts_data[action] = []
-                ts_data[action].append(payload)
-            print(f"actions: {ts_data.keys()}")
+                ts_data.setdefault(action, []).append(payload)
+            log.debug("commit_ts actions: %r", sorted(ts_data))
             if "index" in ts_data:
                 self.ts_index(ts_data["index"])
             if "update" in ts_data:
                 self.ts_update(ts_data["update"])
+            if "delete" in ts_data:
+                self.ts_delete(ts_data["delete"])
         self._clean_up()
 
     def _prepare_for_typesense(self, uuid, payload):
@@ -274,7 +283,8 @@ class IndexProcessor:
 
     def abort(self):
         """called if processing of the queue needs to be aborted"""
-        print(f"abort()")
+        log.debug("abort()")
+        self._clean_up()
 
     def get_blob_data(self, uuid, obj):
         """Go thru schemata and extract infos about blob fields"""

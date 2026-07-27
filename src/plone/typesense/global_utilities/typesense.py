@@ -4,10 +4,11 @@ import threading
 import typesense
 from plone import api
 from plone.typesense import _, log
+from plone.typesense.filters import TypesenseFilterBuilder
 from zope.interface import Interface, implementer
 
 
-class TypesenseError(BaseException):
+class TypesenseError(Exception):
     def __init__(self, reason, exit_status=1):
         self.reason = reason
         self.exit_status = exit_status
@@ -196,14 +197,18 @@ class TypesenseConnector:
         #     )
 
     def delete(self, uids) -> None:
-        """ """
+        """Delete the documents with the given ids from the collection."""
+        uids = [uid for uid in uids if uid]
+        if not uids:
+            return
         ts = self.get_client()
-        log.info(
-            f"Delete uids: {', '.join(uids)} from collection "
-            f"'{self.collection_base_name}'."
+        log.debug(
+            "Delete uids: %s from collection '%s'.",
+            ", ".join(uids),
+            self.collection_base_name,
         )
         ts.collections[self.collection_base_name].documents.delete(
-            {"filter_by=id": uids}
+            {"filter_by": TypesenseFilterBuilder().equals("id", uids).build()}
         )
 
     def clear(self) -> None:

@@ -119,9 +119,11 @@ class TypesenseConnector:
             raise TypesenseError(
                 _("Not Found - The requested resource is not found.")
             ) from exc
-        except typesense.RequestUnauthorized as exc:
+        except typesense.exceptions.RequestUnauthorized as exc:
             raise TypesenseError(_("Unauthorized - Your API key is wrong.")) from exc
-        except typesense.TypesenseClientError as exc:
+        except typesense.exceptions.TypesenseClientError as exc:
+            raise TypesenseError(_("Unable to connect :") + "\n\n" + repr(exc)) from exc
+        except Exception as exc:  # noQA - a bad host/port never reaches the API
             raise TypesenseError(_("Unable to connect :") + "\n\n" + repr(exc)) from exc
 
     def _get_current_aliased_collection_name(self) -> str | None:
@@ -161,40 +163,68 @@ class TypesenseConnector:
             self.init_collection()
 
     def update(self, objects) -> None:
-        """update given objects"""
+        """Apply a partial update to each of the given documents.
+
+        Each object carries only the fields that changed, so this cannot go
+        through import_(): a bulk emplace would replace the whole document and
+        drop everything the caller did not send.
+        """
+        if not objects:
+            return
         self._ensure_collection()
         ts = self.get_client()
-        objects_for_bulk = ""
+        documents = ts.collections[self.collection_base_name].documents
         for obj in objects:
-            log.info(f"object: {object}")
-            res = ts.collections[self.collection_base_name].documents.update(json.dumps(obj), {"filter_by": f"id: {obj['id']}"})
+            log.debug("Update document %s", obj.get("id"))
+            documents.update(
+                obj,
+                {"filter_by": TypesenseFilterBuilder().equals("id", obj["id"]).build()},
+            )
 
     def index(self, objects) -> None:
-        """index given objects"""
+        """Index the given documents in one bulk request."""
+        if not objects:
+            return
         self._ensure_collection()
         ts = self.get_client()
-        objects_for_bulk = ""
-        for obj in objects:
-            log.info(f"object: {object}")
-            res = ts.collections[self.collection_base_name].documents.upsert(json.dumps(obj))
-            # objects_for_bulk += f"{json.dumps(obj)}\n"
+        payload = "\n".join(json.dumps(obj) for obj in objects)
+        log.debug(
+            "Bulk import %d objects into '%s'.",
+            len(objects),
+            self.collection_base_name,
+        )
+        results = ts.collections[self.collection_base_name].documents.import_(
+            payload, {"action": "emplace"}
+        )
+        for obj, result in zip(objects, self._import_results(results)):
+            if not result.get("success", False):
+                # One rejected document must not lose the rest of the batch,
+                # but it does have to be visible: a 400 here means the data
+                # does not match the collection schema.
+                log.error(
+                    "Typesense rejected document %s: %s",
+                    obj.get("id"),
+                    result.get("error", result),
+                )
 
-        # log.info(f"Bulk import objects into {self.collection_base_name}'...")
-        # res = ts.collections[self.collection_base_name].documents.import_(
-        #     objects_for_bulk, {"action": "emplace"}
-        # )
-        # res = res.split("\n")
-        # # checks if number of indexed object and object in objects are equal
-        # if not len(res) == len(objects):
-        #     raise SystemError(
-        #         _(
-        #             "Unable to index all objects. (indexed: %(indexed)s, "
-        #             "total: %(total)s)\n%(result)s",
-        #             indexed=len(res),
-        #             total=len(objects),
-        #             result=res,
-        #         )
-        #     )
+    @staticmethod
+    def _import_results(results):
+        """Normalise the several shapes import_() can return.
+
+        The client returns a JSONL string on some versions and an already
+        parsed list on others.
+        """
+        if isinstance(results, str):
+            results = [line for line in results.split("\n") if line.strip()]
+        parsed = []
+        for entry in results or []:
+            if isinstance(entry, str):
+                try:
+                    entry = json.loads(entry)
+                except ValueError:
+                    entry = {"success": False, "error": entry}
+            parsed.append(entry if isinstance(entry, dict) else {"success": False})
+        return parsed
 
     def delete(self, uids) -> None:
         """Delete the documents with the given ids from the collection."""

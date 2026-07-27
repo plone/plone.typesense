@@ -207,6 +207,9 @@ class FakeTypesenseServer:
                 return 200, list(self.collections.values()), False
             if method == "POST":
                 schema = json.loads(body)
+                problem = validate_schema(schema)
+                if problem:
+                    return 400, {"message": problem}, False
                 name = schema["name"]
                 self.collections[name] = schema
                 self.documents.setdefault(name, {})
@@ -242,7 +245,7 @@ class FakeTypesenseServer:
 
         # /collections/{name}/documents/import
         if len(segments) == 4 and segments[3] == "import":
-            return self._handle_import(store, body)
+            return self._handle_import(store, body, self.collections[name])
 
         # /collections/{name}/documents/search
         if len(segments) == 4 and segments[3] == "search":
@@ -272,6 +275,9 @@ class FakeTypesenseServer:
                         {"message": "Bad JSON: expected a document object"},
                         False,
                     )
+                problem = validate_document(self.collections[name], doc)
+                if problem:
+                    return 400, {"message": problem}, False
                 doc_id = str(doc.get("id", len(store)))
                 doc["id"] = doc_id
                 store[doc_id] = doc
@@ -284,7 +290,7 @@ class FakeTypesenseServer:
 
         return 404, {"message": "Not Found"}, False
 
-    def _handle_import(self, store, body):
+    def _handle_import(self, store, body, schema=None):
         lines = [line for line in (body or "").split("\n") if line.strip()]
         results = []
         for line in lines:
@@ -292,6 +298,10 @@ class FakeTypesenseServer:
                 doc = json.loads(line)
             except ValueError as exc:
                 results.append(json.dumps({"success": False, "error": str(exc)}))
+                continue
+            problem = validate_document(schema or {}, doc)
+            if problem:
+                results.append(json.dumps({"success": False, "error": problem}))
                 continue
             doc_id = str(doc.get("id", len(store)))
             doc["id"] = doc_id
@@ -396,6 +406,131 @@ class FakeTypesenseServer:
 
 class FilterSyntaxError(ValueError):
     """The fake could not parse a filter_by expression."""
+
+
+# ---------------------------------------------------------------------------
+# Schema and document validation
+#
+# Typesense rejects a collection or a document that does not match its own
+# rules, and does it with a 400 that is easy to miss in a log.  The fake
+# enforces the rules that plone.typesense can plausibly get wrong, so those
+# rejections show up as test failures instead.
+# ---------------------------------------------------------------------------
+
+NUMERIC_TYPES = {"int32", "int64", "float"}
+
+#: name -> predicate a value of that declared type has to satisfy
+TYPE_CHECKS = {
+    "string": lambda v: isinstance(v, str),
+    "string[]": lambda v: isinstance(v, list)
+    and all(isinstance(i, str) for i in v),
+    "int32": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "int64": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "float": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "bool": lambda v: isinstance(v, bool),
+    "int32[]": lambda v: isinstance(v, list),
+    "int64[]": lambda v: isinstance(v, list),
+    "bool[]": lambda v: isinstance(v, list),
+    "float[]": lambda v: isinstance(v, list),
+    "auto": lambda v: True,
+    "auto[]": lambda v: True,
+    "object": lambda v: isinstance(v, dict),
+    "object[]": lambda v: isinstance(v, list),
+}
+
+
+def validate_schema(schema):
+    """Return a rejection message for an invalid collection schema, or None."""
+    if not schema.get("name"):
+        return "Parameter `name` is required"
+    fields = schema.get("fields")
+    if not isinstance(fields, list) or not fields:
+        return "Parameter `fields` is required and must be a non-empty array"
+
+    by_name = {}
+    for field in fields:
+        if not isinstance(field, dict) or not field.get("name"):
+            return "Each field must have a `name`"
+        if "type" not in field:
+            return f"Field `{field['name']}` must have a `type`"
+        if field["type"] not in TYPE_CHECKS:
+            return f"Field `{field['name']}` has an unknown type `{field['type']}`"
+        by_name[field["name"]] = field
+
+    sorting_field = schema.get("default_sorting_field")
+    if sorting_field:
+        declared = by_name.get(sorting_field)
+        if declared is None:
+            return (
+                f"Default sorting field `{sorting_field}` is not part of the "
+                "schema"
+            )
+        if declared["type"] not in NUMERIC_TYPES:
+            return (
+                f"Default sorting field `{sorting_field}` must be of type "
+                "int32, int64 or float"
+            )
+        if declared.get("optional"):
+            return (
+                f"Default sorting field `{sorting_field}` cannot be optional"
+            )
+    return None
+
+
+def _has_auto_field(schema):
+    return any(f.get("name") == ".*" for f in schema.get("fields", []))
+
+
+def validate_document(schema, doc):
+    """Return a rejection message for a document the schema forbids, or None."""
+    fields = {
+        f["name"]: f
+        for f in schema.get("fields", [])
+        if isinstance(f, dict) and f.get("name") and f["name"] != ".*"
+    }
+    nested_enabled = bool(schema.get("enable_nested_fields"))
+
+    for name, field in fields.items():
+        if name not in doc:
+            if field.get("optional"):
+                continue
+            return f"Field `{name}` has been declared in the schema, but is not found in the document."
+        value = doc[name]
+        if value is None:
+            if field.get("optional"):
+                continue
+            return f"Field `{name}` must be a {field['type']}."
+        check = TYPE_CHECKS[field["type"]]
+        if not check(value):
+            return (
+                f"Field `{name}` must be a {field['type']}, "
+                f"got {type(value).__name__}: {value!r}"
+            )
+
+    if not nested_enabled:
+        for name, value in doc.items():
+            if isinstance(value, dict):
+                return (
+                    f"Field `{name}` is an object, but `enable_nested_fields` "
+                    "is not enabled for this collection."
+                )
+            if isinstance(value, list) and any(
+                isinstance(item, dict) for item in value
+            ):
+                return (
+                    f"Field `{name}` contains objects, but "
+                    "`enable_nested_fields` is not enabled for this collection."
+                )
+
+    if not _has_auto_field(schema):
+        unknown = set(doc) - set(fields) - {"id"}
+        if unknown:
+            return (
+                "Field(s) "
+                + ", ".join(f"`{n}`" for n in sorted(unknown))
+                + " not found in the schema."
+            )
+    return None
 
 
 def _sort_key(value):

@@ -28,7 +28,9 @@ dependencies = [
     "z3c.jbot",
     "plone.api>=1.8.4",
     "plone.app.dexterity",
-    "typesense",
+    # 2.x moved the exception classes under typesense.exceptions and changed
+    # the documents API; the connector targets that layout.
+    "typesense>=2.0,<3",
     "plone.restapi",
     "plone.classicui",
     "Paste",

@@ -15,6 +15,21 @@ from plone.typesense.blob_extraction import get_searchable_blob_text
 from plone.typesense.utils import get_ts_only_indexes
 
 
+#: Interfaces Plone generates per site for every Dexterity type. Their names
+#: contain a random component, so nothing can usefully query them, and they are
+#: pure weight in every document.
+GENERATED_SCHEMA_PREFIX = "plone.dexterity.schema.generated."
+
+
+def _trim_object_provides(values):
+    """Drop the per-site generated schema interfaces from object_provides.
+
+    Everything else is kept: object_provides is a real query index, and
+    dropping a name silently breaks any search using it.
+    """
+    return [v for v in values if not str(v).startswith(GENERATED_SCHEMA_PREFIX)]
+
+
 @implementer(ITypesenseSearchIndexQueueProcessor)
 class IndexProcessor:
     """ """
@@ -109,14 +124,15 @@ class IndexProcessor:
                     path = "/".join(obj.getPhysicalPath())
                     log.error(f"Error indexing value: {path}: {index_name}\n{exc}")
                     value = None
-                if value in (None, "None"):
-                    # yes, we'll index null data...
-                    value = ""
+                if value == "None":
+                    value = None
                 # sometimes review state is an empty list, let's fix that
                 if index_name == "review_state" and isinstance(value, list):
                     value = "".join(value)
                 if index_name == "total_comments" and isinstance(value, list):
                     value = len(value) and value[0] or 0
+                if index_name == "object_provides" and isinstance(value, (list, tuple)):
+                    value = _trim_object_provides(value)
             elif index_name in self.ts_attributes:
                 indexer = queryMultiAdapter(
                     (wrapped_object, catalog), IIndexer, name=index_name
@@ -130,6 +146,12 @@ class IndexProcessor:
             value = (
                 value.decode("utf-8", "ignore") if isinstance(value, bytes) else value
             )
+            if value is None:
+                # Leave the field out rather than sending "": Typesense types
+                # its fields, and an empty string in an int32 field is a 400
+                # for the whole document. A missing optional field is simply
+                # absent, which is what "no value" means.
+                continue
             if isinstance(value, dict):
                 # Some indexes contribute several flat fields (a path plus its
                 # ancestors and depth, a date range's two ends). They are

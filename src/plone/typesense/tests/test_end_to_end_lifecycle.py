@@ -97,7 +97,7 @@ class TestLifecycleReachesTypesense(TypesenseEndToEndBase):
         )
 
     def test_editing_indexes_the_document_exactly_once(self):
-        """A second indexing path would upsert the same document twice."""
+        """A second indexing path would write the same document twice."""
         obj = self._create("once", title="Once")
         self.server.reset()
 
@@ -109,7 +109,7 @@ class TestLifecycleReachesTypesense(TypesenseEndToEndBase):
             path
             for method, path, _body, _params in self.server.requests
             if method in ("POST", "PATCH")
-            and path.rstrip("/").endswith("/documents")
+            and path.rstrip("/").endswith(("/documents", "/documents/import"))
         ]
         self.assertEqual(
             1,

@@ -1,7 +1,7 @@
 # plone.typesense — Implementation Status
 
-_Last verified: 2026-07-28, branch `refac1` @ `14e2560`. The real-server
-numbers are from `9908105`, the last commit run against Typesense 0.25.2._
+_Last verified: 2026-07-28, branch `refac1`. Every number here, real-server
+ones included, was produced on that date against Typesense 0.25.2._
 
 > **How this file is maintained.** Every claim below was verified by running
 > code, not by reading a plan. If you change something, re-run the suites named
@@ -15,9 +15,11 @@ numbers are from `9908105`, the last commit run against Typesense 0.25.2._
 
 The loop is closed: content written in Plone reaches Typesense, and
 `portal_catalog` searches are answered by Typesense. Stages 0–9 of
-`NEXT-STEPS.md` have landed and were verified against a **real Typesense
-server**, not only the protocol fake; stage 10 is half done. What remains
-unmeasured is performance — see [What is still unproven](#what-is-still-unproven).
+`NEXT-STEPS.md` have landed and stage 10 is done but for 10.6, all of it
+verified against a **real Typesense server** and not only the protocol fake.
+Latency and rebuild cost are now measured too; what remains unmeasured is
+behaviour under concurrent load — see
+[What is still unproven](#what-is-still-unproven).
 
 ---
 
@@ -25,24 +27,25 @@ unmeasured is performance — see [What is still unproven](#what-is-still-unprov
 
 | Suite | Command | Result |
 |---|---|---|
-| Everything, no server | `.venv/bin/python -m pytest` | **491 passed, 42 skipped** |
+| Everything, no server | `.venv/bin/python -m pytest` | **491 passed, 46 skipped** |
 | End-to-end indexing | `pytest src/plone/typesense/tests/test_end_to_end_indexing.py` | **15 passed** |
 | End-to-end search | `pytest src/plone/typesense/tests/test_end_to_end_search.py` | **19 passed** |
 | End-to-end lifecycle | `pytest src/plone/typesense/tests/test_end_to_end_lifecycle.py` | **5 passed** |
 | Schema contract | `pytest src/plone/typesense/tests/test_schema_contract.py` | **16 passed** |
 | Failover | `pytest src/plone/typesense/tests/test_failover.py` | **9 passed** |
 | Search request count | `pytest src/plone/typesense/tests/test_search_request_count.py` | **13 passed** |
-| Against a real server | `TYPESENSE_TEST_SERVER=1 pytest` | **499 passed, 0 skipped** — at `9908105` |
-| Real-server contract | `pytest .../test_real_typesense_contract.py` | **33 passed** — at `9908105` |
-| Real-server search | `pytest .../test_real_typesense_search.py` | **9 passed** — at `9908105` |
+| Against a real server | `TYPESENSE_TEST_SERVER=1 pytest` | **537 passed, 0 skipped** |
+| Real-server contract | `pytest .../test_real_typesense_contract.py` | **33 passed** |
+| Real-server search | `pytest .../test_real_typesense_search.py` | **9 passed** |
+| Real-server timing | `pytest -s .../test_real_typesense_timing.py` | **4 passed** — see [10.1 and 10.2](NEXT-STEPS.md) |
 
-Without a server the 42 real-server tests skip, so the suite still runs
+Without a server the 46 real-server tests skip, so the suite still runs
 anywhere. See [docs/testing.md](../docs/testing.md) for how to point them at a
 server.
 
-The three real-server rows have **not** been re-run since `9908105`: the 34
-tests added for stage 10 all drive the protocol fake, and no server has been
-reachable since. Run them before trusting a release.
+Every real-server row was re-run on 2026-07-28 against Typesense 0.25.2,
+including the 34 tests stage 10 added after `9908105` — which until then had
+only ever run against the protocol fake.
 
 The end-to-end suites drive a real Plone site against a real HTTP server
 speaking the Typesense wire protocol (`tests/fake_typesense.py`). The fake
@@ -79,13 +82,14 @@ payload a real server would reject with a 400 fails a test here instead.
 | Reindex / convert / sync views | ✅ |
 | REST endpoints | ✅ |
 | Multi-node failover and retries | ✅ against two fakes; ⚠️ never against a real cluster |
-| A rebuild streams rather than collecting the whole site first | ✅ |
+| A rebuild streams rather than collecting the whole site first | ✅ 10 001 objects, +0.0 MB resident |
 | One page of search results costs one request, two past the first block | ✅ |
+| A search costs the same whatever the corpus size | ✅ 5–13 ms from 100 to 10 000 documents |
 
-Every row above except the last three is verified against **both** the fake
-and a real Typesense 0.25.2 server. The last three are verified against the
-fake only, and the failover row is the one where that gap matters most: a
-fake pair has no replication, no split brain and no partial failure.
+Every row above except failover and the request-count row is verified against
+**both** the fake and a real Typesense 0.25.2 server. Those two are verified
+against the fake only, and failover is where that gap matters most: a fake
+pair has no replication, no split brain and no partial failure.
 
 ---
 
@@ -93,10 +97,19 @@ fake pair has no replication, no split brain and no partial failure.
 
 The behaviour above is verified. What is not:
 
-- **Performance at any scale.** No load has ever been put through this. The
-  premise of the package is that Typesense is cheaper than a ZODB catalog, and
-  that premise is still unmeasured. What *is* measured is request counts, which
-  is a different claim: it says nothing about how long a request takes.
+- **Concurrency.** Latency is now measured (see 10.1 and 10.2 in
+  [NEXT-STEPS.md](NEXT-STEPS.md)) but load is not: every number comes from one
+  process asking one question at a time. How either engine behaves under
+  concurrent searches, or under searching while a rebuild runs, is unknown.
+- **Whether Typesense is actually cheaper than the catalog.** Measured, and
+  the honest answer at the sizes reachable here is *not yet, on the median*:
+  at 10 000 documents `portal_catalog` answers a sorted first page in 4.33 ms
+  against Typesense's 8.46 ms. Two things point the other way — Typesense's
+  cost is flat in corpus size where the catalog's grows, and the catalog's p95
+  is already 39× its median while Typesense's is 1.4× — but the median
+  crossover is somewhere past 10 000 documents and has not been found. The
+  catalog side also runs on an all-in-RAM `DemoStorage` with a warm cache,
+  which is the best case it will ever have.
 - **Failover against a real cluster.** A node that goes away mid-search is now
   covered, but by two protocol fakes sharing a document store. A real cluster
   replicates, partitions and fails partially; none of that is exercised.
@@ -106,10 +119,10 @@ The behaviour above is verified. What is not:
 - **Typesense versions other than 0.25.2.** The pinned client is
   `typesense>=2.0,<3`, which warns that some APIs it uses are deprecated on
   v30+.
-- **A large reindex end to end.** The two things that decided whether one
-  finishes are fixed and tested — it streams the ids, and it hands the ZODB
-  cache back between batches — but no site of that size has been run through
-  it.
+- **A 100k reindex.** 10 001 objects rebuild in 14.0 s at 714 objects/s with
+  no measurable memory growth, so the streaming and the `cacheGC()` between
+  batches both do what they claim. 100k is arithmetic on those numbers — about
+  two and a half minutes — not a run anybody has done.
 
 ---
 

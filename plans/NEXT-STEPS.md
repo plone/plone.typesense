@@ -1,8 +1,8 @@
 # plone.typesense — Next Steps
 
-_Written 2026-07-28 against branch `refac1` @ `14e2560`. Stages 0–9 have all
-landed, and stage 10 is half done. Read **[STATUS.md](STATUS.md)** first for
-what is actually verified._
+_Written 2026-07-28 against branch `refac1`. Stages 0–9 have all landed, and
+stage 10 is done but for 10.6. Read **[STATUS.md](STATUS.md)** first for what
+is actually verified._
 
 ## Ground rules
 
@@ -13,9 +13,8 @@ what is actually verified._
    ```sh
    .venv/bin/python -m pytest
    ```
-   Baseline today: **491 passed, 42 skipped, 0 failed** with no Typesense
-   server. The last run against a real server was **499 passed, 0 skipped**
-   at `9908105`, before the 34 tests added since — see
+   Baseline today: **491 passed, 46 skipped, 0 failed** with no Typesense
+   server, and **537 passed, 0 skipped** against a real one — see
    [docs/testing.md](../docs/testing.md).
 3. **One concern per commit**, so a revert like `b7ba5f9` can never again take
    out a dozen unrelated fixes at once.
@@ -50,14 +49,24 @@ Two things are still not covered, and have moved to stage 10: failover across
 
 | # | Task | State |
 |---|---|---|
-| 10.1 | Reindex a site with 100k objects through `@@typesense-reindex-collection` | **half done** |
-| 10.2 | Measure a search round trip against the catalog equivalent | open — needs a server |
+| 10.1 | Reindex a site with 100k objects through `@@typesense-reindex-collection` | **measured to 10k** |
+| 10.2 | Measure a search round trip against the catalog equivalent | **DONE** |
 | 10.3 | Decide whether `bulk_size` (default 50) is the right batch for import | **DONE** |
 | 10.4 | Request count for a paged search | **DONE** |
 | 10.5 | Failover across `additional_nodes` | **DONE** |
-| 10.6 | Typesense versions other than 0.25.2 | open — needs a server |
+| 10.6 | Typesense versions other than 0.25.2 | open — needs a second server |
 
-### 10.1 — Large reindexes — half done
+Everything below with a number in it comes from
+`tests/test_real_typesense_timing.py`, run against Typesense 0.25.2 on another
+host on 2026-07-28. Re-run it before quoting any of it:
+
+```sh
+TYPESENSE_TEST_SERVER=1 TYPESENSE_BENCH_DOCS=10000 \
+    TYPESENSE_BENCH_ITERATIONS=8 .venv/bin/python -m pytest -s \
+    src/plone/typesense/tests/test_real_typesense_timing.py
+```
+
+### 10.1 — Large reindexes — measured to 10k
 
 Two things decided whether a large rebuild finishes, and both are fixed:
 `reindex_site` streams ids out of the lazy catalog result instead of building
@@ -66,15 +75,84 @@ each batch, because a savepoint keeps a transaction going without shrinking
 the ZODB object cache. `catalog_uids()` still exists and is still a set, for
 `synchronize()`, which diffs both sides and cannot stream that.
 
-What remains is the run itself: a real site of that size against a real
-server. Both changes are tested by observation rather than by scale — see
-`TestReindexAtScale` in `tests/test_maintenance.py`.
+Both were previously tested by observation. Now they are tested by scale —
+10 001 objects, rebuilt against a real server:
 
-One thing deliberately not changed: `index_uids` resolves each object with
-`uuidToObject`, which is a catalog query per object even though the walk
-already has the brain. On 100k objects that is 100k avoidable UID lookups,
-and each is a BTree hit — worth measuring in 10.2 before refactoring
-`IndexProcessor.get_data` to take an object.
+| | |
+|---|---|
+| wall clock | **14.0 s** |
+| throughput | **714 objects/s** |
+| resident memory before | 616.9 MB |
+| resident memory after | **616.9 MB** (+0.0 kB/object) |
+
+The memory number is the one that matters, and it is the whole point of the
+streaming work: a rebuild that held the site would have grown by hundreds of
+megabytes over 10 000 objects. It grew by nothing measurable. Throughput also
+went *up* slightly with size (574 obj/s at 100, 739 at 2 000, 714 at 10 000),
+which is what a per-batch cost with no per-site cost looks like.
+
+**The `uuidToObject` question is settled, and the answer is no.** `index_uids`
+resolves each object with `uuidToObject` rather than using the brain the walk
+already holds. That lookup costs **0.021 ms** per object against **1.077 ms**
+for extracting every index value — **1.9%** of the work, and the same 1.9% at
+100, 2 000 and 10 000 objects. Refactoring `IndexProcessor.get_data` to take
+an object would buy about 2% of a rebuild in exchange for changing the
+signature every caller uses. Not worth it. This item is closed, not deferred.
+
+What is still extrapolation: 100k. At 714 objects/s and flat memory a 100k
+rebuild is about two and a half minutes, but nobody has run one.
+
+### 10.2 — What a search costs, against the catalog it replaces — done
+
+The premise of this package is that Typesense is cheaper than a ZODB catalog.
+Until now that premise had never been put on a clock — 10.4 counted requests,
+which says nothing about how long one takes. `TestSearchRoundTrip` asks both
+engines the same four questions over the same corpus, and asserts first that
+they return the *same documents*, because otherwise the timings compare two
+different questions.
+
+Median milliseconds, same site, same query, corpus growing:
+
+| | 100 | 2 000 | 10 000 |
+|---|---|---|---|
+| Typesense: count them all | 10.36 | 10.56 | **5.77** |
+| `portal_catalog`: count them all | 0.17 | 0.63 | **2.88** |
+| Typesense: first page of 20, sorted | 13.21 | 12.46 | **8.46** |
+| `portal_catalog`: first page of 20, sorted | 0.22 | 0.94 | **4.33** |
+| Typesense: read every result | 20.31 | 311.42 | **2 189** |
+| `portal_catalog`: read every result | 0.38 | 6.54 | **40.79** |
+
+Four things this says:
+
+1. **Typesense's cost does not grow with the corpus; the catalog's does.**
+   Across a 100× growth Typesense stayed inside a 5–13 ms band — the
+   run-to-run variation is larger than the corpus effect — while the catalog
+   went from 0.17 ms to 2.88 ms, roughly linear in the number of *matching*
+   documents. A bare round trip that matches everything and returns one
+   document is 1.55 ms, so most of a Typesense search is the block of
+   `bulk_size` documents it brings back, not the search.
+2. **On the median the catalog is still ahead at 10 000** — about 2×, down
+   from ~50× at 100. Where the curves cross is past anything measured here,
+   and claiming a crossover point from three points would be arithmetic
+   dressed up as evidence.
+3. **The tails have already crossed.** At 10 000 the catalog's p95 for a
+   sorted first page is **170 ms — 39× its own median**; Typesense's is
+   11.87 ms, 1.4× its median. The catalog's tail is BTree and cache work that
+   grows with the site. Typesense's is a network hop that does not care how
+   much content there is. Median latency is what benchmarks show; p95 is what
+   users feel.
+4. **Reading a whole result set is where Typesense loses badly**: 2 189 ms
+   against 40.79 ms for 10 000 results, ~54×. That is 200 bucket requests at
+   `bulk_size` 50, plus a brain resolved per result. Anything that walks an
+   entire result set — an export, a sitemap, a migration — should go to
+   `portal_catalog`, not through the patched search.
+
+And one caveat that runs the other way, worth stating because it is large:
+the catalog side of every row above runs on a `DemoStorage` held entirely in
+RAM, with a fully warm object cache, in a single process with nothing else
+happening. That is the best case a ZODB catalog ever gets, and no production
+site is in it. The Typesense side, meanwhile, pays a real network hop to
+another machine. These numbers flatter the catalog.
 
 ### 10.3 — Two batch sizes, not one — done
 
@@ -121,9 +199,26 @@ reaches the client, which does nothing with it.
 
 ### What is blocked, and why
 
-10.2 and 10.6 both need a Typesense server, and this environment has neither
-a container runtime nor a route to `dl.typesense.org`. `./start-typesense.sh`
-is the way in wherever one is available.
+Only 10.6. A Typesense 0.25.2 server is reachable now, and the whole suite —
+**537 passed, 0 skipped** — was run against it on 2026-07-28, but it is the
+same 0.25.2 every earlier run used. Settling 10.6 needs a *second* server on
+a different version, which means a second container:
+
+```sh
+docker run -d --name typesense-27 -p 8109:8108 \
+    -v /tmp/typesense-27:/data typesense/typesense:27.1 \
+    --data-dir /data --api-key=xyz
+TYPESENSE_TEST_SERVER=1 TYPESENSE_PORT=8109 .venv/bin/python -m pytest
+```
+
+A v30 image would be worth more than a v27 one: the pinned client
+(`typesense>=2.0,<3`) warns that some of the APIs it uses are deprecated
+there, and that warning is the whole reason 10.6 exists.
+
+This box has neither a container runtime nor a route to `dl.typesense.org` or
+Docker Hub, so the container has to be started elsewhere; anything reachable
+over the network will do, via the `TYPESENSE_*` variables in
+[docs/testing.md](../docs/testing.md).
 
 ---
 

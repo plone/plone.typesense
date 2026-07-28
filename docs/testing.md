@@ -4,7 +4,7 @@
 .venv/bin/python -m pytest
 ```
 
-That is **491 passed, 42 skipped**. The skips are the tests that need a real
+That is **491 passed, 46 skipped**. The skips are the tests that need a real
 Typesense server; everything else runs against an in-process fake
 (`src/plone/typesense/tests/fake_typesense.py`) that speaks the Typesense wire
 protocol, evaluates `filter_by` and `sort_by`, and validates collection schemas
@@ -33,9 +33,9 @@ trusting a release, run the suite against one.
 TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest
 ```
 
-That was **499 passed, 0 skipped** when it was last run, at commit `9908105`.
-The 34 tests added since all drive the fake, so the number should now be 533 —
-but nobody has run it against a server to find out. Do that before a release.
+That is **537 passed, 0 skipped**, run on 2026-07-28 against Typesense 0.25.2.
+Do it again before a release: a fake cannot tell you that a real server has
+started rejecting something.
 
 The server does not have to be local. Point the layer wherever it is:
 
@@ -71,8 +71,39 @@ blank, so a container image needs no GenericSetup profile of its own.
   filtering, highlighting, bulk import, update-by-query and delete.
 - `test_real_typesense_search.py` — searching Title, Description and
   SearchableText independently, with exact result counts.
+- `test_real_typesense_timing.py` — what a search and a rebuild *cost*, and
+  that Typesense and `portal_catalog` return the same documents for the same
+  query. See below.
 
 Verified against **Typesense 0.25.2**.
+
+## Measuring, rather than testing
+
+`test_real_typesense_timing.py` is the one module here that prints more than
+it asserts. Wall-clock assertions do not belong in a suite that has to pass on
+a busy laptop, so it asserts only what stays true on a slow machine — that
+both engines return the same documents, that a rebuild indexes everything —
+and prints the rest.
+
+```sh
+TYPESENSE_TEST_SERVER=1 TYPESENSE_BENCH_DOCS=10000 \
+    TYPESENSE_BENCH_ITERATIONS=8 .venv/bin/python -m pytest -s \
+    src/plone/typesense/tests/test_real_typesense_timing.py
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TYPESENSE_BENCH_DOCS` | `100` | Documents in the corpus. Every test builds its own, so the run time is roughly four times one build. |
+| `TYPESENSE_BENCH_ITERATIONS` | `20` | Timed repetitions per query, after a discarded warm-up. Lower it when the corpus is large. |
+
+`-s` matters, or pytest swallows the tables. At the default 100 documents the
+four tests add about 10 seconds to a real-server run; 10 000 documents takes
+about 16 minutes, nearly all of it creating Plone content.
+
+What the numbers said the last time they were taken is written up under stages
+10.1 and 10.2 of [plans/NEXT-STEPS.md](../plans/NEXT-STEPS.md) — including the
+caveat that the catalog side of the comparison runs on an all-in-RAM
+`DemoStorage` with a warm cache, and is therefore flattered.
 
 ## Robot acceptance tests
 

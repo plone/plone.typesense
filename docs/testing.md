@@ -4,11 +4,22 @@
 .venv/bin/python -m pytest
 ```
 
-That is **457 passed, 42 skipped**. The skips are the tests that need a real
+That is **491 passed, 42 skipped**. The skips are the tests that need a real
 Typesense server; everything else runs against an in-process fake
 (`src/plone/typesense/tests/fake_typesense.py`) that speaks the Typesense wire
 protocol, evaluates `filter_by` and `sort_by`, and validates collection schemas
 and documents against the rules Typesense documents.
+
+Two suites use the fake for more than correctness:
+
+- `test_failover.py` runs **two** fakes sharing one document store and stops
+  one of them mid-flight, which is what `additional_nodes` is for. Stopping a
+  fake closes its open connections, not just its listening socket — without
+  that a "stopped" node keeps answering on the client's keep-alive connection
+  and the tests prove nothing.
+- `test_search_request_count.py` counts the HTTP requests a page of results
+  costs. Correctness tests pass just as happily when a result set issues one
+  request per result.
 
 ## Against a real Typesense server
 
@@ -22,7 +33,9 @@ trusting a release, run the suite against one.
 TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest
 ```
 
-That is **499 passed, 0 skipped**.
+That was **499 passed, 0 skipped** when it was last run, at commit `9908105`.
+The 34 tests added since all drive the fake, so the number should now be 533 —
+but nobody has run it against a server to find out. Do that before a release.
 
 The server does not have to be local. Point the layer wherever it is:
 

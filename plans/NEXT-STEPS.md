@@ -1,7 +1,8 @@
 # plone.typesense — Next Steps
 
-_Written 2026-07-28 against branch `refac1` @ `9908105`. Stages 0–9 have all
-landed. Read **[STATUS.md](STATUS.md)** first for what is actually verified._
+_Written 2026-07-28 against branch `refac1` @ `14e2560`. Stages 0–9 have all
+landed, and stage 10 is half done. Read **[STATUS.md](STATUS.md)** first for
+what is actually verified._
 
 ## Ground rules
 
@@ -12,8 +13,9 @@ landed. Read **[STATUS.md](STATUS.md)** first for what is actually verified._
    ```sh
    .venv/bin/python -m pytest
    ```
-   Baseline today: **457 passed, 42 skipped, 0 failed** with no Typesense
-   server, and **499 passed, 0 skipped** with one — see
+   Baseline today: **491 passed, 42 skipped, 0 failed** with no Typesense
+   server. The last run against a real server was **499 passed, 0 skipped**
+   at `9908105`, before the 34 tests added since — see
    [docs/testing.md](../docs/testing.md).
 3. **One concern per commit**, so a revert like `b7ba5f9` can never again take
    out a dozen unrelated fixes at once.
@@ -46,17 +48,82 @@ Two things are still not covered, and have moved to stage 10: failover across
 
 ## Stage 10 — Scale, and the rest of resilience
 
-Nothing here has ever had load put through it. This is now the last thing
-between here and a testable alpha.
+| # | Task | State |
+|---|---|---|
+| 10.1 | Reindex a site with 100k objects through `@@typesense-reindex-collection` | **half done** |
+| 10.2 | Measure a search round trip against the catalog equivalent | open — needs a server |
+| 10.3 | Decide whether `bulk_size` (default 50) is the right batch for import | **DONE** |
+| 10.4 | Request count for a paged search | **DONE** |
+| 10.5 | Failover across `additional_nodes` | **DONE** |
+| 10.6 | Typesense versions other than 0.25.2 | open — needs a server |
 
-| # | Task |
-|---|---|
-| 10.1 | Reindex a site with 100k objects through `@@typesense-reindex-collection`. Watch memory: `maintenance.index_uids` batches and takes savepoints, but `catalog_uids()` holds every UID at once. |
-| 10.2 | Measure a search round trip against the catalog equivalent. The point of the package is that Typesense is faster; prove it. |
-| 10.3 | Decide whether `bulk_size` (default 50) is the right batch for import; Typesense takes far larger batches happily. |
-| 10.4 | `TypesenseResult` fetches a page per bucket. Check the request count for a paged search in the real Plone search UI. |
-| 10.5 | Failover: start two nodes, list the second under `additional_nodes`, stop the first mid-search. (Was 9.4.) |
-| 10.6 | Typesense versions other than 0.25.2 — the client warns that some APIs it uses are deprecated on v30+. (Was 9.6.) |
+### 10.1 — Large reindexes — half done
+
+Two things decided whether a large rebuild finishes, and both are fixed:
+`reindex_site` streams ids out of the lazy catalog result instead of building
+a set of every document id first, and `index_uids` calls `cacheGC()` after
+each batch, because a savepoint keeps a transaction going without shrinking
+the ZODB object cache. `catalog_uids()` still exists and is still a set, for
+`synchronize()`, which diffs both sides and cannot stream that.
+
+What remains is the run itself: a real site of that size against a real
+server. Both changes are tested by observation rather than by scale — see
+`TestReindexAtScale` in `tests/test_maintenance.py`.
+
+One thing deliberately not changed: `index_uids` resolves each object with
+`uuidToObject`, which is a catalog query per object even though the walk
+already has the brain. On 100k objects that is 100k avoidable UID lookups,
+and each is a BTree hit — worth measuring in 10.2 before refactoring
+`IndexProcessor.get_data` to take an object.
+
+### 10.3 — Two batch sizes, not one — done
+
+`bulk_size` was the number of documents in an import request *and* the number
+of results a search fetches at once. Those want opposite things: big batches
+are what make a rebuild bearable, and a big search page makes every search
+transfer documents nobody asked for. Indexing now has `index_batch_size`
+(default 100) and `bulk_size` keeps only its search meaning. Profile version
+3, with an upgrade step; a site that has not run it falls back to `bulk_size`.
+
+Whether 100 is the right default is still unmeasured — that is 10.2. What is
+settled is that no single value could have been right for both jobs.
+
+### 10.4 — What a page of results costs — done
+
+Measured in `tests/test_search_request_count.py`, batched through
+`plone.batching.Batch` the way Plone's search page does it:
+
+- the first page costs **one** request — the search that counts the results
+  is the same one that returns the first bucket;
+- any later page costs **two**, and it is two whether the user is on page 3
+  or page 300;
+- walking a whole result set costs one request per bucket and nothing per
+  result.
+
+The extra request on a later page is the price of learning `found` before
+knowing which window will be asked for. It does not grow with depth, so it
+was left alone.
+
+### 10.5 — Failover — done
+
+`tests/test_failover.py` runs two protocol fakes sharing one collection store
+and stops one mid-flight. With the primary gone a search still answers and
+answers on the other node, a lazily fetched second page fails over too, a
+write reaches the cluster, and a node already known to be down is not tried
+again. `num_retries=0` means no failover at all, and the catalog fallback
+carries the site instead.
+
+Two limits worth knowing. This is failover against fakes, not against a real
+cluster — no replication, no split brain, no partial failure. And
+`retry_interval_seconds` is inert: `typesense` 2.0.0 never sleeps between
+retries, it only rotates to the next node. The control panel field still
+reaches the client, which does nothing with it.
+
+### What is blocked, and why
+
+10.2 and 10.6 both need a Typesense server, and this environment has neither
+a container runtime nor a route to `dl.typesense.org`. `./start-typesense.sh`
+is the way in wherever one is available.
 
 ---
 

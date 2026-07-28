@@ -1,6 +1,7 @@
 # plone.typesense — Implementation Status
 
-_Last verified: 2026-07-28, branch `refac1` @ `9908105`, against Typesense 0.25.2_
+_Last verified: 2026-07-28, branch `refac1` @ `14e2560`. The real-server
+numbers are from `9908105`, the last commit run against Typesense 0.25.2._
 
 > **How this file is maintained.** Every claim below was verified by running
 > code, not by reading a plan. If you change something, re-run the suites named
@@ -13,9 +14,9 @@ _Last verified: 2026-07-28, branch `refac1` @ `9908105`, against Typesense 0.25.
 ## One-line summary
 
 The loop is closed: content written in Plone reaches Typesense, and
-`portal_catalog` searches are answered by Typesense. Every stage of
-`NEXT-STEPS.md` has landed, and the whole integration has now been verified
-against a **real Typesense server**, not only the protocol fake. What remains
+`portal_catalog` searches are answered by Typesense. Stages 0–9 of
+`NEXT-STEPS.md` have landed and were verified against a **real Typesense
+server**, not only the protocol fake; stage 10 is half done. What remains
 unmeasured is performance — see [What is still unproven](#what-is-still-unproven).
 
 ---
@@ -24,18 +25,24 @@ unmeasured is performance — see [What is still unproven](#what-is-still-unprov
 
 | Suite | Command | Result |
 |---|---|---|
-| Everything, no server | `.venv/bin/python -m pytest` | **457 passed, 42 skipped** |
+| Everything, no server | `.venv/bin/python -m pytest` | **491 passed, 42 skipped** |
 | End-to-end indexing | `pytest src/plone/typesense/tests/test_end_to_end_indexing.py` | **15 passed** |
 | End-to-end search | `pytest src/plone/typesense/tests/test_end_to_end_search.py` | **19 passed** |
 | End-to-end lifecycle | `pytest src/plone/typesense/tests/test_end_to_end_lifecycle.py` | **5 passed** |
 | Schema contract | `pytest src/plone/typesense/tests/test_schema_contract.py` | **16 passed** |
-| Against a real server | `TYPESENSE_TEST_SERVER=1 pytest` | **499 passed, 0 skipped** |
-| Real-server contract | `pytest .../test_real_typesense_contract.py` | **33 passed** |
-| Real-server search | `pytest .../test_real_typesense_search.py` | **9 passed** |
+| Failover | `pytest src/plone/typesense/tests/test_failover.py` | **9 passed** |
+| Search request count | `pytest src/plone/typesense/tests/test_search_request_count.py` | **13 passed** |
+| Against a real server | `TYPESENSE_TEST_SERVER=1 pytest` | **499 passed, 0 skipped** — at `9908105` |
+| Real-server contract | `pytest .../test_real_typesense_contract.py` | **33 passed** — at `9908105` |
+| Real-server search | `pytest .../test_real_typesense_search.py` | **9 passed** — at `9908105` |
 
 Without a server the 42 real-server tests skip, so the suite still runs
 anywhere. See [docs/testing.md](../docs/testing.md) for how to point them at a
 server.
+
+The three real-server rows have **not** been re-run since `9908105`: the 34
+tests added for stage 10 all drive the protocol fake, and no server has been
+reachable since. Run them before trusting a release.
 
 The end-to-end suites drive a real Plone site against a real HTTP server
 speaking the Typesense wire protocol (`tests/fake_typesense.py`). The fake
@@ -71,10 +78,14 @@ payload a real server would reject with a 400 fails a test here instead.
 | Bulk import (one request per batch) | ✅ |
 | Reindex / convert / sync views | ✅ |
 | REST endpoints | ✅ |
-| Multi-node failover and retries | ⚠️ configurable, never exercised against a cluster |
+| Multi-node failover and retries | ✅ against two fakes; ⚠️ never against a real cluster |
+| A rebuild streams rather than collecting the whole site first | ✅ |
+| One page of search results costs one request, two past the first block | ✅ |
 
-Every row above except the last is verified against **both** the fake and a
-real Typesense 0.25.2 server.
+Every row above except the last three is verified against **both** the fake
+and a real Typesense 0.25.2 server. The last three are verified against the
+fake only, and the failover row is the one where that gap matters most: a
+fake pair has no replication, no split brain and no partial failure.
 
 ---
 
@@ -84,15 +95,21 @@ The behaviour above is verified. What is not:
 
 - **Performance at any scale.** No load has ever been put through this. The
   premise of the package is that Typesense is cheaper than a ZODB catalog, and
-  that premise is still unmeasured.
-- **Failover across `additional_nodes`, and the retry settings.** They are
-  configurable and passed to the client, but have never been exercised against
-  a cluster or a node that goes away mid-search.
+  that premise is still unmeasured. What *is* measured is request counts, which
+  is a different claim: it says nothing about how long a request takes.
+- **Failover against a real cluster.** A node that goes away mid-search is now
+  covered, but by two protocol fakes sharing a document store. A real cluster
+  replicates, partitions and fails partially; none of that is exercised.
+- **`retry_interval_seconds`.** It reaches the client, and `typesense` 2.0.0
+  does nothing with it: its retry path rotates to the next node without ever
+  sleeping. The control panel field is inert on this client version.
 - **Typesense versions other than 0.25.2.** The pinned client is
   `typesense>=2.0,<3`, which warns that some APIs it uses are deprecated on
   v30+.
-- **Large reindexes.** `maintenance.catalog_uids()` holds every UID in memory
-  at once, which is fine for a test site and unproven for a large one.
+- **A large reindex end to end.** The two things that decided whether one
+  finishes are fixed and tested — it streams the ids, and it hands the ZODB
+  cache back between batches — but no site of that size has been run through
+  it.
 
 ---
 
@@ -110,7 +127,7 @@ The behaviour above is verified. What is not:
 | `interfaces.py` | All referenced interfaces exist |
 | `patches/` | Loaded from `configure.zcml` |
 | `services/typesense.py` | Loaded; shares `maintenance.py` with the views |
-| `maintenance.py` | `reindex_site` / `synchronize`, used by views and services |
+| `maintenance.py` | `reindex_site` streams and batches on `index_batch_size`; `synchronize` diffs both sides |
 | `blob_extraction.py` | Called as a fallback where `portal_transforms` has no path |
 | `filters.py` | `TypesenseFilterBuilder`, used by every filter-producing index |
 | `synonyms.py` | Complete, still never called, no control panel field |
@@ -118,7 +135,7 @@ The behaviour above is verified. What is not:
 | `views/` | All four registered, `cmf.ManagePortal` + CSRF on the three writers |
 | `browser/search.py` | Registered as `@@typesense-search` |
 | `setuphandlers.py` | Creates the collection on install, drops it on uninstall |
-| `upgrades.py` | Registered; profile version 2 |
+| `upgrades.py` | Registered; profile version 3 |
 
 ---
 

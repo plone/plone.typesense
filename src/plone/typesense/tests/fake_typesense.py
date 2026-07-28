@@ -21,6 +21,7 @@ Usage::
 """
 
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -40,6 +41,14 @@ class _Handler(BaseHTTPRequestHandler):
     @property
     def state(self):
         return self.server.state
+
+    def setup(self):
+        super().setup()
+        self.state.track_connection(self.connection)
+
+    def finish(self):
+        self.state.forget_connection(self.connection)
+        super().finish()
 
     def _read_body(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -98,6 +107,8 @@ class FakeTypesenseServer:
         self.requests = []  # (method, path, parsed body, query params)
         self._httpd = None
         self._thread = None
+        self._connections = set()
+        self._connections_lock = threading.Lock()
 
     # -- lifecycle ----------------------------------------------------
 
@@ -105,18 +116,55 @@ class FakeTypesenseServer:
         self._httpd = ThreadingHTTPServer((self.host, self._requested_port), _Handler)
         self._httpd.state = self
         self.port = self._httpd.server_address[1]
+        # Come back on the same port after a stop(), so a test that takes a
+        # node away and gives it back does not have to reconfigure the client.
+        self._requested_port = self.port
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
         return self
 
+    @property
+    def running(self):
+        return self._httpd is not None
+
     def stop(self):
+        """Take the node away, connections and all.
+
+        Closing only the listening socket is not enough to simulate a node
+        that has gone: the client keeps HTTP/1.1 connections alive, and a
+        request on an already open one would still be answered by the
+        handler thread.  A test that stops a node and sees it keep serving
+        proves nothing, so every open connection is closed too.
+        """
         if self._httpd is not None:
             self._httpd.shutdown()
+            self._close_connections()
             self._httpd.server_close()
             self._httpd = None
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+
+    def track_connection(self, connection):
+        with self._connections_lock:
+            self._connections.add(connection)
+
+    def forget_connection(self, connection):
+        with self._connections_lock:
+            self._connections.discard(connection)
+
+    def _close_connections(self):
+        with self._connections_lock:
+            connections, self._connections = self._connections, set()
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                connection.close()
+            except OSError:
+                pass
 
     def reset(self):
         """Forget all state, keeping the server running."""
@@ -124,6 +172,19 @@ class FakeTypesenseServer:
         self.documents.clear()
         self.aliases.clear()
         self.requests.clear()
+
+    def mirror(self, other):
+        """Share collection state with ``other``, the way replicas do.
+
+        Two nodes of a Typesense cluster answer for the same data, so a test
+        that fails over from one to the other has to find the same documents
+        on both.  Only the stored state is shared; ``requests`` stays per
+        node, which is how a test tells which node served what.
+        """
+        self.collections = other.collections
+        self.documents = other.documents
+        self.aliases = other.aliases
+        return self
 
     # -- introspection helpers used by tests --------------------------
 

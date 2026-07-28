@@ -47,8 +47,18 @@
       />
 
   <genericsetup:upgradeStep
+      source="2"
+      destination="3"
+      title="Add the separate indexing batch size"
+      description="Indexing and searching used to share one batch size."
+      handler=".upgrades.upgrade_to_3"
+      sortkey="1"
+      profile="plone.typesense:default"
+      />
+
+  <genericsetup:upgradeStep
       source="*"
-      destination="2"
+      destination="3"
       title="Reload the whole plone.typesense profile"
       description="Use this to recover an installation with stale profile data."
       handler=".upgrades.reload_profile"

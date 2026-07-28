@@ -2,8 +2,8 @@
 
 The browser views and the REST services both need these, and used to carry
 three near-identical copies between them.  Everything here works in batches of
-``bulk_size`` and takes a transaction savepoint between batches, so a site with
-more content than memory still finishes.
+``index_batch_size`` and takes a transaction savepoint between batches, so a
+site with more content than memory still finishes.
 """
 
 import transaction
@@ -23,14 +23,34 @@ def get_connector():
     return getUtility(ITypesenseConnector)
 
 
-def get_bulk_size(default=50):
+#: Documents per bulk import request when nothing is configured.
+DEFAULT_INDEX_BATCH_SIZE = 100
+
+
+def _setting(name):
+    """One control panel record, or None if it is not there."""
     try:
-        value = api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.bulk_size"
+        return api.portal.get_registry_record(
+            f"plone.typesense.typesense_controlpanel.{name}"
         )
     except (KeyError, api.exc.InvalidParameterError):
-        return default
-    return value or default
+        return None
+
+
+def get_index_batch_size(default=DEFAULT_INDEX_BATCH_SIZE):
+    """How many documents go into one bulk import request.
+
+    Deliberately not ``bulk_size``, which the two used to share: that is the
+    size of a search page, and the two settings want opposite things.  A
+    larger search page makes every search transfer documents nobody asked
+    for -- tests/test_search_request_count.py measures exactly that -- while
+    a larger import batch means fewer round trips across the whole site,
+    which is what decides how long a full reindex takes.
+
+    ``bulk_size`` is still read as a fallback, so a site running this code
+    without having run the upgrade step keeps the batch size it had.
+    """
+    return _setting("index_batch_size") or _setting("bulk_size") or default
 
 
 def catalog_search(**query):
@@ -102,7 +122,7 @@ def index_uids(uids, connector=None):
     connector = connector or get_connector()
 
     processor = IndexProcessor()
-    bulk_size = get_bulk_size()
+    batch_size = get_index_batch_size()
 
     indexed = 0
     batch = []
@@ -130,7 +150,7 @@ def index_uids(uids, connector=None):
             continue
         data["id"] = uid
         batch.append(data)
-        if len(batch) >= bulk_size:
+        if len(batch) >= batch_size:
             flush()
     flush()
     return indexed

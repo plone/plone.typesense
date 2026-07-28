@@ -29,5 +29,17 @@ class TestUpgradeTo2(unittest.TestCase):
         )
 
 
+class TestUpgradeTo3(unittest.TestCase):
+    """Test the upgrade_to_3 upgrade step, which adds index_batch_size."""
+
+    def test_reimports_registry(self):
+        context = mock.Mock()
+        with mock.patch("plone.typesense.upgrades.log"):
+            upgrades.upgrade_to_3(context)
+        context.runImportStepFromProfile.assert_called_once_with(
+            "profile-plone.typesense:default", "plone.app.registry"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

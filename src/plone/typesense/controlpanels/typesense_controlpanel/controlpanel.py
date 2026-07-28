@@ -271,14 +271,33 @@ class ITypesenseControlpanel(Interface):
 
     bulk_size = schema.Int(
         title=_(
-            u'Bulk Size',
+            u'Search page size',
         ),
         description=_(
-            u'',
+            u'How many results one search request fetches. Results are '
+            u'cached in blocks of this size, so a page of results beyond the '
+            u'first block costs a second request. Raising it past what a '
+            u'result page shows only transfers documents nobody asked for. '
+            u'Typesense refuses more than 250.',
         ),
         required=False,
         default=50,
         # defaultFactory=get_default_bulk_size  ,
+        readonly=False,
+    )
+
+    index_batch_size = schema.Int(
+        title=_(
+            u'Indexing batch size',
+        ),
+        description=_(
+            u'How many documents one bulk import request carries during a '
+            u'reindex or a sync. Bigger batches mean fewer round trips over '
+            u'the whole site and more memory per request; lower it on a site '
+            u'whose documents carry a lot of extracted file text.',
+        ),
+        required=False,
+        default=100,
         readonly=False,
     )
 

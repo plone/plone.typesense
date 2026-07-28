@@ -10,6 +10,8 @@ from plone import api
 from plone.app.testing import TEST_USER_NAME
 from plone.app.testing import login
 from plone.app.testing import logout
+from plone.registry.interfaces import IRegistry
+from zope.component import getUtility
 from zope.interface import alsoProvides
 
 from plone.typesense import maintenance
@@ -233,3 +235,74 @@ class TestMaintenanceModule(MaintenanceBase):
         view = self.post("typesense-sync")
         self.assertIsNone(view.results)
         self.assertIn("disabled", view.error)
+
+
+class TestIndexBatchSize(MaintenanceBase):
+    """Indexing batches on its own setting, not on the search page size.
+
+    The two shared ``bulk_size`` until stage 10.3.  Sharing it meant a batch
+    size chosen to make a reindex fast also decided how many documents every
+    search transferred, and the two want opposite things.
+    """
+
+    PREFIX = "plone.typesense.typesense_controlpanel"
+
+    def imports(self):
+        """The document count of each bulk import request, in order."""
+        return [
+            len([line for line in body.split("\n") if line.strip()])
+            for method, path, body, _q in self.server.requests
+            if method == "POST"
+            and path.rstrip("/").endswith("/documents/import")
+            and isinstance(body, str)
+        ]
+
+    def test_the_import_batch_follows_index_batch_size(self):
+        api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 2)
+        self.make_content(count=5)
+        self.server.reset()
+
+        self.post("typesense-reindex-collection")
+
+        batches = self.imports()
+        self.assertGreater(len(batches), 1, "Everything went in one batch.")
+        self.assertLessEqual(max(batches), 2)
+
+    def test_the_search_page_size_no_longer_decides_the_import_batch(self):
+        """A small search page must not chop the reindex into small writes."""
+        api.portal.set_registry_record(f"{self.PREFIX}.bulk_size", 2)
+        api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 100)
+        self.make_content(count=5)
+        self.server.reset()
+
+        self.post("typesense-reindex-collection")
+
+        self.assertEqual(
+            1,
+            len(self.imports()),
+            "bulk_size still decided how the reindex was batched.",
+        )
+
+    def unset(self, name):
+        """Take a record away, as a site that has not upgraded still has it."""
+        registry = getUtility(IRegistry)
+        del registry.records[f"{self.PREFIX}.{name}"]
+
+    def test_a_site_without_the_new_record_keeps_its_old_batch_size(self):
+        """The upgrade step may not have run yet."""
+        api.portal.set_registry_record(f"{self.PREFIX}.bulk_size", 7)
+        self.unset("index_batch_size")
+        self.assertEqual(7, maintenance.get_index_batch_size())
+
+    def test_the_default_applies_when_neither_is_set(self):
+        self.unset("bulk_size")
+        self.unset("index_batch_size")
+        self.assertEqual(
+            maintenance.DEFAULT_INDEX_BATCH_SIZE,
+            maintenance.get_index_batch_size(),
+        )
+
+    def test_index_batch_size_wins_over_bulk_size(self):
+        api.portal.set_registry_record(f"{self.PREFIX}.bulk_size", 7)
+        api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 40)
+        self.assertEqual(40, maintenance.get_index_batch_size())

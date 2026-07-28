@@ -176,6 +176,32 @@ class TestWholeResultSet(SearchRequestCountBase):
         self.assertEqual(0, requests)
 
 
+class TestTheTwoBatchSizesAreIndependent(SearchRequestCountBase):
+    """Searching pages on ``bulk_size``; indexing batches on its own setting.
+
+    They shared one record until stage 10.3, so a batch size chosen to make a
+    reindex fast decided how many documents every search transferred.
+    """
+
+    def test_the_indexing_batch_size_does_not_change_the_search_page(self):
+        api.portal.set_registry_record(f"{PREFIX}.index_batch_size", 250)
+
+        results = self.results()
+        self.render(Batch(results, self.PAGE_SIZE, start=0))
+
+        self.assertEqual(str(self.BULK_SIZE), self.last_search().get("per_page"))
+
+    def test_the_search_page_size_still_decides_how_much_is_fetched(self):
+        api.portal.set_registry_record(f"{PREFIX}.bulk_size", self.TOTAL)
+        api.portal.set_registry_record(f"{PREFIX}.index_batch_size", 2)
+
+        (_titles, requests) = self.count_requests(
+            lambda: [brain.Title for brain in self.results()]
+        )
+
+        self.assertEqual(1, requests, "One page should have held everything.")
+
+
 class TestCountingIsOneRequest(SearchRequestCountBase):
 
     def test_asking_only_for_the_length_costs_one_request(self):

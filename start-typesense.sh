@@ -55,6 +55,6 @@ $CONTAINER_CMD run \
     --rm \
     -p "${TYPESENSE_PORT}:8108" \
     $VOLUME_OPTS \
-    typesense/typesense:27.1 \
+    docker.io/typesense/typesense:27.1 \
     --data-dir /data \
     --api-key="${TYPESENSE_API_KEY}"

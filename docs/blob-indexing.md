@@ -1,5 +1,6 @@
 # Indexing the text inside files
 
+
 A `File` in Plone is only findable by its title unless something turns the
 uploaded bytes into text. There are two ways that happens, and they run in this
 order.

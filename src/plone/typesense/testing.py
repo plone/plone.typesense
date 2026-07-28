@@ -6,6 +6,7 @@ from plone.app.testing import IntegrationTesting
 from plone.app.testing import PLONE_FIXTURE
 from plone.app.testing import PloneSandboxLayer
 from plone.testing import z2
+from zope.component import queryUtility
 
 import os
 import unittest
@@ -110,6 +111,28 @@ def skip_without_real_typesense(test_case):
 class RealTypesenseLayer(PloneTypesenseLayer):
     """Point the add-on at a real Typesense server instead of a fake."""
 
+    @staticmethod
+    def _reset_client():
+        """Drop the connector's cached client so new settings take effect.
+
+        The client is cached per thread, and the profile's post_install builds
+        one before this layer has had a chance to write the host and port —
+        so without this every test would talk to localhost.
+        """
+        from plone.typesense.global_utilities.typesense import ITypesenseConnector
+
+        connector = queryUtility(ITypesenseConnector)
+        if connector is not None:
+            connector.data.client = None
+
+    def testSetUp(self):
+        super().testSetUp()
+        self._reset_client()
+
+    def testTearDown(self):
+        self._reset_client()
+        super().testTearDown()
+
     def setUpPloneSite(self, portal):
         super().setUpPloneSite(portal)
         prefix = "plone.typesense.typesense_controlpanel"
@@ -129,6 +152,7 @@ class RealTypesenseLayer(PloneTypesenseLayer):
         # results: a fallback would make these tests pass for the wrong
         # reason.
         registry[f"{prefix}.raise_search_exception"] = True
+        self._reset_client()
 
 
 PLONE_TYPESENSE_REAL_FIXTURE = RealTypesenseLayer()

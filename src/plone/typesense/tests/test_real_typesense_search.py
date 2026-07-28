@@ -25,6 +25,17 @@ from plone.typesense.testing import real_typesense_available
 from zope.component import getUtility
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.queueprocessor import IndexProcessor
+from plone.app.textfield.value import RichTextValue
+
+
+def _richtext(html):
+    """Body text only reaches SearchableText as a RichTextValue.
+
+    Assigning a plain str to a RichText field leaves
+    plone.app.contenttypes' SearchableText indexer with nothing to read,
+    so the body would silently never be indexed.
+    """
+    return RichTextValue(html, 'text/html', 'text/x-html-safe')
 
 
 @unittest.skipUnless(
@@ -69,8 +80,10 @@ class TestRealTypesenseSearch(unittest.TestCase):
             id="doc1-blockchain",
             title="Blockchain Technology Overview and Applications",
             description="An introduction to distributed ledger systems and consensus",
-            text="<p>This is a comprehensive guide to blockchain and cryptocurrency. "
+            text=_richtext(
+                 "<p>This is a comprehensive guide to blockchain and cryptocurrency. "
                  "Understanding the fundamentals of decentralized networks.</p>"
+                 ),
         )
 
         # Create Document 2: About artificial intelligence
@@ -80,8 +93,10 @@ class TestRealTypesenseSearch(unittest.TestCase):
             id="doc2-ai",
             title="Artificial Intelligence Basics and Future",
             description="Machine learning fundamentals and neural networks",
-            text="<p>Deep neural networks are revolutionizing AI research. "
+            text=_richtext(
+                 "<p>Deep neural networks are revolutionizing AI research. "
                  "Understanding convolutional and recurrent architectures.</p>"
+                 ),
         )
 
         # Create Document 3: About quantum computing
@@ -91,8 +106,10 @@ class TestRealTypesenseSearch(unittest.TestCase):
             id="doc3-quantum",
             title="Quantum Computing Explained Simply",
             description="Quantum mechanics principles applied to computation",
-            text="<p>Superposition and entanglement are key quantum phenomena. "
+            text=_richtext(
+                 "<p>Superposition and entanglement are key quantum phenomena. "
                  "Quantum gates enable complex calculations impossible for classical computers.</p>"
+                 ),
         )
 
         # Commit transaction to trigger indexing

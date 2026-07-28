@@ -15,3 +15,7 @@
 - **Project Issues:** https://github.com/collective/plone.typesense/issues
 - **ElasticSearch Reference implementation:** use this as inspiration: https://github.com/collective/collective.elasticsearch
 
+## local typesense container
+ TYPESENSE_HOST=powerman
+ TYPESENSE_PORT=8108
+ TYPESENSE_API_KEY=xyz

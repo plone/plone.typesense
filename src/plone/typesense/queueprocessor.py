@@ -1,3 +1,6 @@
+import httpx
+from typesense import exceptions as typesense_exceptions
+
 from plone.app.uuid.utils import uuidToObject
 from plone.indexer.interfaces import IIndexableObject, IIndexer
 from zope.component import getUtility, queryMultiAdapter
@@ -24,6 +27,16 @@ GENERATED_SCHEMA_PREFIX = "plone.dexterity.schema.generated."
 #: this id instead. Anything comparing Plone's ids with Typesense's has to use
 #: the same convention or the site root looks permanently out of sync.
 PORTAL_DOCUMENT_ID = "/"
+
+#: Errors raised when the Typesense backend is unreachable or rejects a
+#: request. These must never break the surrounding Plone transaction: the
+#: content has already been written to the ZODB, only the search index is
+#: (temporarily) out of sync, and it can be reconciled with a reindex.
+INDEXING_BACKEND_ERRORS = (
+    typesense_exceptions.TypesenseClientError,
+    httpx.HTTPError,
+    OSError,
+)
 
 
 def document_id(portal_type, uid):
@@ -323,12 +336,23 @@ class IndexProcessor:
                 payload = self._prepare_for_typesense(uuid, payload)
                 ts_data.setdefault(action, []).append(payload)
             log.debug("commit_ts actions: %r", sorted(ts_data))
-            if "index" in ts_data:
-                self.ts_index(ts_data["index"])
-            if "update" in ts_data:
-                self.ts_update(ts_data["update"])
-            if "delete" in ts_data:
-                self.ts_delete(ts_data["delete"])
+            try:
+                if "index" in ts_data:
+                    self.ts_index(ts_data["index"])
+                if "update" in ts_data:
+                    self.ts_update(ts_data["update"])
+                if "delete" in ts_data:
+                    self.ts_delete(ts_data["delete"])
+            except INDEXING_BACKEND_ERRORS as exc:
+                # This runs inside the transaction that is committing the
+                # user's content. A search-backend failure must not abort it:
+                # log it so the missed update can be reconciled by a reindex.
+                log.error(
+                    "Typesense indexing failed during commit; content was "
+                    "saved but is not reflected in the search index. "
+                    "Reason: %r",
+                    exc,
+                )
         self._clean_up()
 
     def _prepare_for_typesense(self, uuid, payload):

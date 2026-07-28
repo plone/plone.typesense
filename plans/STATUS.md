@@ -1,6 +1,6 @@
 # plone.typesense — Implementation Status
 
-_Last verified: 2026-07-27, branch `refac1` @ `b5d9e26`_
+_Last verified: 2026-07-28, branch `refac1` @ `9908105`, against Typesense 0.25.2_
 
 > **How this file is maintained.** Every claim below was verified by running
 > code, not by reading a plan. If you change something, re-run the suites named
@@ -14,8 +14,9 @@ _Last verified: 2026-07-27, branch `refac1` @ `b5d9e26`_
 
 The loop is closed: content written in Plone reaches Typesense, and
 `portal_catalog` searches are answered by Typesense. Every stage of
-`NEXT-STEPS.md` has landed. It has **never run against a real Typesense
-server** — see [What is still unproven](#what-is-still-unproven).
+`NEXT-STEPS.md` has landed, and the whole integration has now been verified
+against a **real Typesense server**, not only the protocol fake. What remains
+unmeasured is performance — see [What is still unproven](#what-is-still-unproven).
 
 ---
 
@@ -23,15 +24,18 @@ server** — see [What is still unproven](#what-is-still-unproven).
 
 | Suite | Command | Result |
 |---|---|---|
-| Everything | `.venv/bin/python -m pytest` | **457 passed, 9 skipped** |
+| Everything, no server | `.venv/bin/python -m pytest` | **457 passed, 42 skipped** |
 | End-to-end indexing | `pytest src/plone/typesense/tests/test_end_to_end_indexing.py` | **15 passed** |
 | End-to-end search | `pytest src/plone/typesense/tests/test_end_to_end_search.py` | **19 passed** |
 | End-to-end lifecycle | `pytest src/plone/typesense/tests/test_end_to_end_lifecycle.py` | **5 passed** |
 | Schema contract | `pytest src/plone/typesense/tests/test_schema_contract.py` | **16 passed** |
-| Against a real server | `TYPESENSE_TEST_SERVER=1 pytest .../test_real_typesense_search.py` | **9 skipped** — never run |
+| Against a real server | `TYPESENSE_TEST_SERVER=1 pytest` | **499 passed, 0 skipped** |
+| Real-server contract | `pytest .../test_real_typesense_contract.py` | **33 passed** |
+| Real-server search | `pytest .../test_real_typesense_search.py` | **9 passed** |
 
-The 9 skips are all `test_real_typesense_search.py`. They skip unless
-`TYPESENSE_TEST_SERVER=1` is set and a server answers on the configured host.
+Without a server the 42 real-server tests skip, so the suite still runs
+anywhere. See [docs/testing.md](../docs/testing.md) for how to point them at a
+server.
 
 The end-to-end suites drive a real Plone site against a real HTTP server
 speaking the Typesense wire protocol (`tests/fake_typesense.py`). The fake
@@ -69,27 +73,26 @@ payload a real server would reject with a 400 fails a test here instead.
 | REST endpoints | ✅ |
 | Multi-node failover and retries | ⚠️ configurable, never exercised against a cluster |
 
+Every row above except the last is verified against **both** the fake and a
+real Typesense 0.25.2 server.
+
 ---
 
 ## What is still unproven
 
-Everything above is verified against a protocol fake. The fake enforces the
-rules Typesense **documents**; only a real server proves the rules Typesense
-**applies**. Before calling this an alpha, run:
+The behaviour above is verified. What is not:
 
-```sh
-./start-typesense.sh                     # needs docker or podman
-TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest \
-    src/plone/typesense/tests/test_real_typesense_search.py -v
-```
-
-Specifically unproven:
-
-- That the shipped `ts_schema` is accepted. The fake validates field types,
-  `default_sorting_field` and nested objects, but not every constraint.
-- That `query_by_weights`, `infix` and `highlight_*` behave as expected.
-- Failover across `additional_nodes`, and the retry settings.
-- Performance at any scale. No load has ever been put through this.
+- **Performance at any scale.** No load has ever been put through this. The
+  premise of the package is that Typesense is cheaper than a ZODB catalog, and
+  that premise is still unmeasured.
+- **Failover across `additional_nodes`, and the retry settings.** They are
+  configurable and passed to the client, but have never been exercised against
+  a cluster or a node that goes away mid-search.
+- **Typesense versions other than 0.25.2.** The pinned client is
+  `typesense>=2.0,<3`, which warns that some APIs it uses are deprecated on
+  v30+.
+- **Large reindexes.** `maintenance.catalog_uids()` holds every UID in memory
+  at once, which is fine for a test site and unproven for a large one.
 
 ---
 

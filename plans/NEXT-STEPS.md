@@ -1,8 +1,7 @@
 # plone.typesense — Next Steps
 
-_Written 2026-07-27 against branch `refac1` @ `b5d9e26`. The previous version of
-this file planned stages 0–8; all of them have landed. Read
-**[STATUS.md](STATUS.md)** first for what is actually verified._
+_Written 2026-07-28 against branch `refac1` @ `9908105`. Stages 0–9 have all
+landed. Read **[STATUS.md](STATUS.md)** first for what is actually verified._
 
 ## Ground rules
 
@@ -13,36 +12,42 @@ this file planned stages 0–8; all of them have landed. Read
    ```sh
    .venv/bin/python -m pytest
    ```
-   Baseline today: **457 passed, 9 skipped, 0 failed**. The 9 skips are the
-   real-server tests.
+   Baseline today: **457 passed, 42 skipped, 0 failed** with no Typesense
+   server, and **499 passed, 0 skipped** with one — see
+   [docs/testing.md](../docs/testing.md).
 3. **One concern per commit**, so a revert like `b7ba5f9` can never again take
    out a dozen unrelated fixes at once.
 
 ---
 
-## Stage 9 — Run it against a real Typesense server
+## Stage 9 — Run it against a real Typesense server — **DONE**
 
-This is now the only thing between here and a testable alpha, and it is
-blocking: everything is verified against a protocol fake, and no line of this
-package has ever spoken to a real Typesense instance.
+Verified against Typesense 0.25.2 on 2026-07-28: **499 passed, 0 skipped**.
+`test_real_typesense_contract.py` mirrors the fake-based end-to-end suites
+against a live server, and `test_real_typesense_search.py` covers per-index
+search with exact counts.
 
-| # | Task |
-|---|---|
-| 9.1 | Start a server (`./start-typesense.sh`, needs docker or podman) and run `TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest src/plone/typesense/tests/test_real_typesense_search.py -v`. |
-| 9.2 | Confirm the shipped `ts_schema` is accepted by `collections.create()`. The fake checks field types, `default_sorting_field` and nested objects; a real server may object to more. |
-| 9.3 | Confirm `query_by_weights`, `infix` and the `highlight_*` parameters do what `test_end_to_end_search.py` assumes. |
-| 9.4 | Exercise failover: start two nodes, list the second under `additional_nodes`, stop the first mid-search. |
-| 9.5 | Widen the real-server suite until it covers the same ground as `test_end_to_end_search.py`: permissions, sorting, pagination, negation, subtree. |
+Confirmed against the real API: the shipped `ts_schema` is accepted with every
+declared field intact; relevance sorting works with no `default_sorting_field`;
+sorting on a `sort: true` string field works; `query_by_weights`, `infix` and
+the `highlight_*` parameters are accepted; `filter_by` parses backticked values
+containing spaces; `path_parents` does express a subtree query; permission
+filtering holds; bulk import, update-by-query and delete all work.
 
-**Acceptance:** the real-server suite passes with no skips, and STATUS.md's
-"[What is still unproven](STATUS.md#what-is-still-unproven)" section shrinks to
-performance only.
+Two things had to be fixed to get there, both in the test layer rather than the
+add-on: the layer cached a client before it had written the host and port, and
+the fixture assigned body text as a plain `str` to a RichText field, which
+Plone's own `SearchableText` indexer skips.
+
+Two things are still not covered, and have moved to stage 10: failover across
+`additional_nodes`, and Typesense versions other than 0.25.2.
 
 ---
 
-## Stage 10 — Scale
+## Stage 10 — Scale, and the rest of resilience
 
-Nothing here has ever had load put through it.
+Nothing here has ever had load put through it. This is now the last thing
+between here and a testable alpha.
 
 | # | Task |
 |---|---|
@@ -50,6 +55,8 @@ Nothing here has ever had load put through it.
 | 10.2 | Measure a search round trip against the catalog equivalent. The point of the package is that Typesense is faster; prove it. |
 | 10.3 | Decide whether `bulk_size` (default 50) is the right batch for import; Typesense takes far larger batches happily. |
 | 10.4 | `TypesenseResult` fetches a page per bucket. Check the request count for a paged search in the real Plone search UI. |
+| 10.5 | Failover: start two nodes, list the second under `additional_nodes`, stop the first mid-search. (Was 9.4.) |
+| 10.6 | Typesense versions other than 0.25.2 — the client warns that some APIs it uses are deprecated on v30+. (Was 9.6.) |
 
 ---
 
@@ -85,6 +92,8 @@ Real ideas, none of them blocking. Kept here so they are not lost.
 
 - `specs/indexing-strategies.md` — the design intent for Typesense-only vs
   catalog indexes.
+- `docs/testing.md` — how to run both halves of the suite, and the
+  `TYPESENSE_*` variables that aim it at a real server.
 - `docs/blob-indexing.md` — which host binaries and Python extras make file
   content searchable.
 - `TODO.md` — the original design intentions.

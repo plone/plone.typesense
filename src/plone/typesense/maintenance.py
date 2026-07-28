@@ -3,7 +3,10 @@
 The browser views and the REST services both need these, and used to carry
 three near-identical copies between them.  Everything here works in batches of
 ``index_batch_size`` and takes a transaction savepoint between batches, so a
-site with more content than memory still finishes.
+site with more content than memory still finishes.  A rebuild additionally
+streams the ids it is walking and gives the ZODB cache back after each batch,
+because on a large site both are the difference between finishing and being
+killed.
 """
 
 import transaction
@@ -71,18 +74,31 @@ def all_brains():
     return catalog_search(path=portal_path)
 
 
-def catalog_uids():
-    """The Typesense document ids the ZODB catalog accounts for.
+def iter_catalog_uids(brains=None):
+    """Stream the Typesense document ids the ZODB catalog accounts for.
 
     Not simply the UIDs: the site root is indexed under a fixed id, so
     comparing raw UIDs would report it as both missing and orphaned on every
     single run.
+
+    A rebuild only walks this once, so it streams rather than collecting: on
+    a site with a hundred thousand objects, building the whole set first
+    costs memory that buys nothing and delays the first batch until the
+    entire catalog has been read.
     """
-    return {
-        document_id(brain.portal_type, brain.UID)
-        for brain in all_brains()
-        if brain.UID
-    }
+    for brain in all_brains() if brains is None else brains:
+        if brain.UID:
+            yield document_id(brain.portal_type, brain.UID)
+
+
+def catalog_uids():
+    """The same ids as a set, for the callers that have to diff them.
+
+    ``synchronize`` compares both sides, which needs the whole set on each;
+    there is no streaming version of a set difference.  Everything that only
+    walks the ids once should use ``iter_catalog_uids``.
+    """
+    return set(iter_catalog_uids())
 
 
 def typesense_uids(connector=None):
@@ -115,8 +131,29 @@ def typesense_uids(connector=None):
     return uids
 
 
+def release_memory():
+    """Let go of the objects the last batch loaded.
+
+    A savepoint keeps the transaction going but does not shrink the ZODB
+    object cache, and a rebuild touches every object in the site: without
+    this the cache grows for the whole run.  ``cacheGC`` deactivates what is
+    no longer referenced, which is everything from the batch that has just
+    been sent.
+    """
+    try:
+        connection = api.portal.get()._p_jar
+    except Exception:  # NOQA W0703 - no site, or no connection: nothing to free
+        return
+    if connection is not None:
+        connection.cacheGC()
+
+
 def index_uids(uids, connector=None):
-    """Extract and send the documents for ``uids``. Returns the count sent."""
+    """Extract and send the documents for ``uids``. Returns the count sent.
+
+    ``uids`` is only iterated once, so a generator is as welcome as a set —
+    which is what keeps a full rebuild from having to hold every id at once.
+    """
     from plone.typesense.queueprocessor import IndexProcessor
 
     connector = connector or get_connector()
@@ -139,6 +176,7 @@ def index_uids(uids, connector=None):
             log.error("Error indexing a batch of %d documents: %s", len(batch), exc)
         batch = []
         transaction.savepoint(optimistic=True)
+        release_memory()
 
     for uid in uids:
         try:
@@ -167,18 +205,22 @@ def reindex_site(connector=None, clear=False):
     if clear:
         log.info("Clearing the Typesense collection before a full reindex.")
         connector.clear()
-    uids = catalog_uids()
-    indexed = index_uids(uids, connector=connector)
+    # The brains are a lazy catalog result: len() is the size of the result
+    # set, not the cost of reading it, so the count is free and the ids are
+    # still streamed batch by batch.
+    brains = all_brains()
+    total = len(brains)
+    indexed = index_uids(iter_catalog_uids(brains), connector=connector)
     log.info(
         "Reindexed %d of %d catalogued objects into '%s'.",
         indexed,
-        len(uids),
+        total,
         connector.collection_base_name,
     )
     return {
         "collection_name": connector.collection_base_name,
         "cleared": bool(clear),
-        "catalog_count": len(uids),
+        "catalog_count": total,
         "indexed": indexed,
     }
 

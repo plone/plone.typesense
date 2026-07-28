@@ -16,7 +16,7 @@ class TypesenseReindexCollection(MaintenanceView):
     """Reindex the whole site into the existing Typesense collection.
 
     Documents are extracted through the IndexProcessor, the same code path a
-    normal edit takes, and sent in batches of ``bulk_size``.
+    normal edit takes, and sent in batches of ``index_batch_size``.
     """
 
     def _run(self):

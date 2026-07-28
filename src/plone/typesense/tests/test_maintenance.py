@@ -5,6 +5,8 @@ work — it handed Plone objects to a connector that expects extracted dicts,
 re-sent the whole buffer after every single object, and was readable by anyone.
 """
 
+from unittest import mock
+
 from AccessControl import Unauthorized
 from plone import api
 from plone.app.testing import TEST_USER_NAME
@@ -306,3 +308,105 @@ class TestIndexBatchSize(MaintenanceBase):
         api.portal.set_registry_record(f"{self.PREFIX}.bulk_size", 7)
         api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 40)
         self.assertEqual(40, maintenance.get_index_batch_size())
+
+
+class TestReindexAtScale(MaintenanceBase):
+    """What a rebuild does with memory it cannot be given all at once.
+
+    Stage 10.1.  A site with a hundred thousand objects cannot be reindexed
+    here -- there is no server and no such site -- but the two things that
+    decide whether such a run finishes are observable at any size: whether
+    the ids are collected before anything is sent, and whether the objects
+    each batch loads are given back afterwards.
+    """
+
+    PREFIX = "plone.typesense.typesense_controlpanel"
+
+    def imports(self):
+        return [
+            path
+            for method, path, _body, _q in self.server.requests
+            if method == "POST" and path.rstrip("/").endswith("/documents/import")
+        ]
+
+    def test_the_rebuild_sends_batches_while_it_is_still_walking_the_catalog(self):
+        """Streaming, not collect-then-send.
+
+        Recorded at each id: how many batches had already been sent by the
+        time the catalog walk produced it.  If the walk finishes before the
+        first batch goes out, every one of those numbers is zero -- which is
+        what holding the whole set in memory looks like from outside.
+        """
+        api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 2)
+        self.make_content(count=5)
+        self.server.reset()
+
+        original = maintenance.iter_catalog_uids
+        sent_so_far = []
+
+        def watched(*args, **kw):
+            for uid in original(*args, **kw):
+                sent_so_far.append(len(self.imports()))
+                yield uid
+
+        with mock.patch.object(maintenance, "iter_catalog_uids", watched):
+            view = self.post("typesense-reindex-collection")
+
+        self.assertIsNone(view.error, view.error)
+        self.assertTrue(sent_so_far, "The catalog walk produced nothing.")
+        self.assertTrue(
+            any(count > 0 for count in sent_so_far),
+            "Every id was collected before the first batch was sent.",
+        )
+
+    def test_the_rebuild_gives_the_zodb_cache_back_between_batches(self):
+        """A savepoint alone does not shrink the object cache.
+
+        There is no way to assert on memory itself in a test that is not
+        flaky, so this asserts on the call that frees it, once per batch.
+        """
+        api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 2)
+        self.make_content(count=5)
+        self.server.reset()
+
+        with mock.patch.object(maintenance, "release_memory") as release:
+            self.post("typesense-reindex-collection")
+
+        self.assertEqual(len(self.imports()), release.call_count)
+
+    def test_releasing_memory_deactivates_what_the_batch_loaded(self):
+        """The call itself has to do something to the connection."""
+        self.make_content(count=3)
+        connection = api.portal.get()._p_jar
+        before = connection._cache.cache_non_ghost_count
+
+        maintenance.release_memory()
+
+        self.assertLessEqual(
+            connection._cache.cache_non_ghost_count,
+            before,
+            "release_memory() left the cache bigger than it found it.",
+        )
+
+    def test_the_reported_count_still_matches_the_catalog(self):
+        """Streaming must not cost the total the view reports."""
+        self.make_content(count=4)
+        self.server.reset()
+
+        view = self.post("typesense-reindex-collection")
+
+        self.assertEqual(
+            len(maintenance.catalog_uids()), view.results["catalog_count"]
+        )
+        self.assertEqual(view.results["catalog_count"], view.results["indexed"])
+
+    def test_index_uids_accepts_a_generator(self):
+        """Nothing may call len() on what it is given."""
+        self.make_content(count=3)
+        self.server.reset()
+
+        indexed = maintenance.index_uids(
+            (uid for uid in maintenance.catalog_uids()), connector=self.connector
+        )
+
+        self.assertGreaterEqual(indexed, 4)

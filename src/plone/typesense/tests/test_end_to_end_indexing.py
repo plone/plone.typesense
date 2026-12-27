@@ -20,6 +20,8 @@ from plone.app.testing import TEST_USER_ID
 from plone.app.testing import setRoles
 from zope.component import getUtility
 
+from plone.typesense import maintenance
+from plone.typesense.replacement import replace_indexes
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.testing import PLONE_TYPESENSE_FUNCTIONAL_TESTING
 from plone.typesense.tests.fake_typesense import FakeTypesenseServer
@@ -185,38 +187,10 @@ class TestSearchableTextIndexRemoval(TypesenseEndToEndBase):
     ZCTextIndex lives in Typesense, not in the ZODB catalog.
     """
 
-    def _drop_index(self, name):
-        catalog = api.portal.get_tool("portal_catalog")
-        if name in catalog.indexes():
-            catalog.delIndex(name)
-
-    def test_searchable_text_can_be_removed_from_catalog(self):
-        self._drop_index("SearchableText")
-        catalog = api.portal.get_tool("portal_catalog")
-        self.assertNotIn("SearchableText", catalog.indexes())
-
-    def test_content_still_indexes_after_dropping_searchable_text(self):
-        self._drop_index("SearchableText")
-
-        api.content.create(
-            container=self.portal,
-            type="Document",
-            id="no-st-index",
-            title="Still Indexed",
-            description="Body text lives in Typesense now",
-        )
-        self.flush()
-
-        docs = self.server.all_documents()
-        self.assertTrue(
-            docs,
-            "After removing the SearchableText catalog index, creating content "
-            "sent nothing to Typesense.",
-        )
-
     def test_searchable_text_still_reaches_typesense_without_catalog_index(self):
         """This is the whole value proposition of the integration."""
-        self._drop_index("SearchableText")
+        maintenance.reindex_site(clear=True)
+        replace_indexes(["SearchableText"])
 
         api.content.create(
             container=self.portal,
@@ -260,21 +234,15 @@ class TestSearchRouting(TypesenseEndToEndBase):
             title="Findme Aardvark",
         )
         self.flush()
-        before = len(self.server.paths_for("GET"))
 
         catalog = api.portal.get_tool("portal_catalog")
         catalog.searchResults(SearchableText="Aardvark")
 
-        searched = [
-            path
-            for path in self.server.paths_for("GET")
-            if path.endswith("/documents/search")
-        ]
-        self.assertTrue(
-            searched,
+        self.assertIn(
+            "/multi_search",
+            self.server.paths_for("POST"),
             "portal_catalog.searchResults() never issued a search request to "
-            "Typesense; the collection is write-only. "
-            f"(GET requests before={before}, all paths={self.server.paths_for('GET')})",
+            "Typesense; the collection is write-only.",
         )
 
     def test_catalog_tool_search_methods_are_patched(self):

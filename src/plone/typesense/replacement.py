@@ -1,0 +1,112 @@
+"""Move indexes from portal_catalog to Typesense, and back."""
+
+from Acquisition import aq_base
+from plone import api
+from plone.registry.interfaces import IRegistry
+from Products.ZCTextIndex.ZCTextIndex import ZCTextIndex
+from zope.component import getUtility
+
+from plone.typesense import log
+from plone.typesense import maintenance
+from plone.typesense.catalogindex import replaced_indexes
+from plone.typesense.catalogindex import TypesenseIndex
+from plone.typesense.indexes import get_index
+from plone.typesense.indexes import TGopipIndex
+from plone.typesense.utils import get_ts_only_indexes
+from plone.typesense.utils import REGISTRY_PREFIX
+
+
+#: How Plone sets up the text indexes that older versions of this package had deleted.
+PLONE_TEXT_INDEXES = ("Title", "Description", "SearchableText")
+
+
+class _TextIndexSettings:
+    index_type = "Okapi BM25 Rank"
+    lexicon_id = "plone_lexicon"
+
+    def __init__(self, name):
+        self.doc_attr = name
+
+
+def _set_index(catalog, index):
+    zcatalog = catalog._catalog
+    zcatalog.indexes = {**zcatalog.indexes, index.getId(): aq_base(index)}
+
+
+def is_replaceable(catalog, name):
+    """Return whether Typesense can answer all queries of an index.
+
+    The position in the folder is not stored in an index at all, see ``TGopipIndex``.
+    """
+    index = get_index(catalog, name)
+    return index is not None and not isinstance(index, TGopipIndex)
+
+
+def replace_indexes(names):
+    """Drop the data of indexes in portal_catalog, Typesense answers their queries from now on.
+
+    Raises ``ValueError`` and changes nothing if Typesense cannot do that yet.
+    """
+    catalog = api.portal.get_tool("portal_catalog")
+    names = set(names) - replaced_indexes(catalog)
+    if not names:
+        return []
+    impossible = sorted(name for name in names if not is_replaceable(catalog, name))
+    if impossible:
+        raise ValueError(f"Typesense cannot replace these indexes: {', '.join(impossible)}")
+    missing = dict(maintenance.catalog_documents()).keys() - maintenance.typesense_uids()
+    if missing:
+        raise ValueError(f"Typesense lacks {len(missing)} documents, rebuild the collection first")
+    for name in names:
+        _set_index(catalog, TypesenseIndex(catalog._catalog.getIndex(name)))
+    _clear_unused_lexicons(catalog)
+    _set_ts_only_indexes(get_ts_only_indexes() | names)
+    log.info("Typesense replaces the indexes %s.", ", ".join(sorted(names)))
+    return sorted(names)
+
+
+def restore_indexes(names=None):
+    """Fill the replaced indexes of portal_catalog again, all of them by default."""
+    catalog = api.portal.get_tool("portal_catalog")
+    replaced = replaced_indexes(catalog)
+    names = sorted(replaced if names is None else replaced.intersection(names))
+    if not names:
+        return []
+    for name in names:
+        _set_index(catalog, catalog._catalog.indexes[name].replaced)
+    catalog.reindexIndex(tuple(names), None)
+    _set_ts_only_indexes(get_ts_only_indexes() - set(names))
+    log.info("portal_catalog has the indexes %s again.", ", ".join(names))
+    return names
+
+
+def add_deleted_text_indexes():
+    """Bring back the text indexes that sites had to delete with older versions."""
+    catalog = api.portal.get_tool("portal_catalog")
+    deleted = [
+        name
+        for name in PLONE_TEXT_INDEXES
+        if name in get_ts_only_indexes() and name not in catalog.indexes()
+    ]
+    for name in deleted:
+        catalog.addIndex(name, "ZCTextIndex", _TextIndexSettings(name))
+    return deleted
+
+
+def _set_ts_only_indexes(names):
+    registry = getUtility(IRegistry)
+    # The uninstall profile has removed the settings already.
+    if f"{REGISTRY_PREFIX}.ts_only_indexes" in registry:
+        registry[f"{REGISTRY_PREFIX}.ts_only_indexes"] = sorted(names)
+
+
+def _clear_unused_lexicons(catalog):
+    """A lexicon keeps every word ever indexed, which is only useful to a filled index."""
+    used = {
+        index.lexicon_id
+        for index in catalog._catalog.indexes.values()
+        if isinstance(aq_base(index), ZCTextIndex)
+    }
+    for name in catalog.objectIds("ZCTextIndex Lexicon"):
+        if name not in used:
+            catalog[name].clear()

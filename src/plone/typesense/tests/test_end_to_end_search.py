@@ -22,17 +22,15 @@ class TypesenseSearchBase(TypesenseEndToEndBase):
     """Content that is indexed, plus helpers to inspect what was searched."""
 
     def last_search(self):
-        """The query parameters of the most recent search request."""
-        for method, path, _body, params in reversed(self.server.requests):
-            if method == "GET" and path.rstrip("/").endswith("/documents/search"):
-                return {k: v[0] for k, v in params.items()}
-        return None
+        """The parameters of the most recent search."""
+        return self.searches()[-1] if self.searches() else None
 
     def searches(self):
         return [
-            {k: v[0] for k, v in params.items()}
-            for method, path, _body, params in self.server.requests
-            if method == "GET" and path.rstrip("/").endswith("/documents/search")
+            search
+            for _method, path, body, _params in self.server.requests
+            if path == "/multi_search"
+            for search in body["searches"]
         ]
 
     def make(self, id_, **kw):
@@ -52,7 +50,7 @@ class TestSearchGoesToTypesense(TypesenseSearchBase):
 
         search = self.last_search()
         self.assertIsNotNone(search, "No search was issued to Typesense.")
-        self.assertEqual("Aardvark", search["q"])
+        self.assertEqual("aardvark", search["q"])
         self.assertIn("SearchableText", search["query_by"])
 
     def test_search_returns_the_matching_brain(self):
@@ -177,7 +175,7 @@ class TestSorting(TypesenseSearchBase):
     def test_sort_on_becomes_sort_by(self):
         self._titles(SearchableText="Aardvark", sort_on="sortable_title")
         self.assertEqual(
-            "sortable_title:asc,_text_match:desc",
+            "sort_sortable_title:asc",
             self.last_search().get("sort_by"),
         )
 
@@ -188,7 +186,7 @@ class TestSorting(TypesenseSearchBase):
             sort_order="descending",
         )
         self.assertTrue(
-            self.last_search().get("sort_by", "").startswith("sortable_title:desc")
+            self.last_search().get("sort_by", "").startswith("sort_sortable_title:desc")
         )
 
     def test_results_come_back_in_the_requested_order(self):
@@ -227,8 +225,8 @@ class TestPagination(TypesenseSearchBase):
         catalog = api.portal.get_tool("portal_catalog")
         results = catalog.searchResults(SearchableText="Aardvark")
         self.assertEqual(self.TOTAL, len(results))
-        self.assertEqual(str(self.BULK_SIZE), self.last_search().get("per_page"))
-        self.assertEqual("1", self.last_search().get("page"))
+        self.assertEqual(str(self.BULK_SIZE), self.last_search().get("limit"))
+        self.assertEqual("0", self.last_search().get("offset"))
 
     def test_reading_past_the_first_bulk_fetches_the_next_page(self):
         catalog = api.portal.get_tool("portal_catalog")
@@ -244,7 +242,7 @@ class TestPagination(TypesenseSearchBase):
             before,
             "Reading past the first bulk did not fetch another page.",
         )
-        self.assertEqual("2", self.last_search().get("page"))
+        self.assertEqual(str(self.BULK_SIZE), self.last_search().get("offset"))
         self.assertEqual("Aardvark 06", brain.Title)
 
     def test_every_result_is_reachable(self):
@@ -339,7 +337,6 @@ class TestSearchFailureFallsBackToTheCatalog(TypesenseSearchBase):
         api.portal.set_registry_record(
             "plone.typesense.typesense_controlpanel.port", "1"
         )
-        self.connector.data.client = None
 
         catalog = api.portal.get_tool("portal_catalog")
         results = catalog.searchResults(SearchableText="Aardvark")

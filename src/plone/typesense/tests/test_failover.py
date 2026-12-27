@@ -20,6 +20,7 @@ import time
 import unittest
 
 import transaction
+
 from plone import api
 from plone.app.testing import TEST_USER_ID
 from plone.app.testing import setRoles
@@ -111,9 +112,10 @@ class FailoverBase(unittest.TestCase):
     @staticmethod
     def searches(node):
         return [
-            params
-            for method, path, _body, params in node.requests
-            if method == "GET" and path.rstrip("/").endswith("/documents/search")
+            search
+            for _method, path, body, _params in node.requests
+            if path == "/multi_search"
+            for search in body["searches"]
         ]
 
     @staticmethod
@@ -181,10 +183,8 @@ class TestSearchFailover(FailoverBase):
         # fetched yet.
         self.assertEqual("Aardvark Charlie", results[2].Title)
 
-        pages = [
-            params.get("page") for params in self.searches(self.node_b)[before:]
-        ]
-        self.assertIn(["2"], pages, "The second page was never fetched.")
+        offsets = [search["offset"] for search in self.searches(self.node_b)[before:]]
+        self.assertEqual(["2"], offsets)
 
     def test_a_write_reaches_the_cluster_with_the_primary_down(self):
         self.node_a.stop()

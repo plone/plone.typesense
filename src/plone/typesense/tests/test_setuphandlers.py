@@ -1,17 +1,9 @@
 """Tests for setuphandlers (install/uninstall hooks)."""
-import sys
 import unittest
 from unittest import mock
 
 
-# Mock heavy Plone dependencies that may not be available in test env
-for mod_name in [
-    "Products", "Products.CMFPlone", "Products.CMFPlone.interfaces",
-]:
-    if mod_name not in sys.modules:
-        sys.modules[mod_name] = mock.MagicMock()
-
-from plone.typesense import setuphandlers  # noqa: E402
+from plone.typesense import setuphandlers
 
 
 class TestPostInstall(unittest.TestCase):
@@ -71,6 +63,16 @@ class TestPostInstall(unittest.TestCase):
 
 class TestUninstall(unittest.TestCase):
     """Test the uninstall handler."""
+
+    def setUp(self):
+        patcher = mock.patch.object(setuphandlers, "restore_indexes")
+        self.restore_indexes = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_portal_catalog_gets_its_indexes_back_without_a_connection(self):
+        with mock.patch.object(setuphandlers, "_get_connector", return_value=None):
+            setuphandlers.uninstall(None)
+        self.restore_indexes.assert_called_once_with()
 
     def test_no_connector_logs_warning(self):
         with mock.patch.object(setuphandlers, "_get_connector", return_value=None):

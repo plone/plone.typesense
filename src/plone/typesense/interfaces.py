@@ -2,9 +2,14 @@ from typing import Dict
 from typing import List
 from typing import Tuple
 from dataclasses import dataclass
+from dataclasses import field
 from Products.CMFCore.interfaces import IIndexQueueProcessor
 from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 from zope.interface import Interface
+
+class Unsupported(Exception):
+    """Typesense cannot express this part of a query, portal_catalog has to evaluate it."""
+
 
 class ITypesenseManager(Interface):
     """The entry point to Typesense for the read path."""
@@ -90,6 +95,12 @@ class IndexingActions:
     reindex: Dict[str, dict]
     unindex: Dict[str, dict]
     uuid_path: Dict[str, str]
+    #: All paths an object had in the transaction, a move changes it.
+    all_paths: Dict[str, set] = field(default_factory=dict)
+
+    def remember_path(self, uuid, path):
+        self.uuid_path[uuid] = path
+        self.all_paths.setdefault(uuid, set()).add(path)
 
     def __len__(self):
         size = 0

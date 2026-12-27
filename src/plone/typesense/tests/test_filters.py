@@ -27,11 +27,11 @@ class TestTypesenseFilterBuilder(unittest.TestCase):
 
     def test_equals_list(self):
         result = self.fb.equals("portal_type", ["Document", "News Item"]).build()
-        self.assertEqual(result, "portal_type:[`Document`, `News Item`]")
+        self.assertEqual(result, "portal_type:=[`Document`, `News Item`]")
 
     def test_equals_tuple(self):
         result = self.fb.equals("status", ("published", "private")).build()
-        self.assertEqual(result, "status:[`published`, `private`]")
+        self.assertEqual(result, "status:=[`published`, `private`]")
 
     # -- not_equals ----------------------------------------------------------
 
@@ -172,7 +172,7 @@ class TestTypesenseFilterBuilder(unittest.TestCase):
         )
         self.assertEqual(
             result,
-            "portal_type:[`Document`, `File`] && review_state:=`published` "
+            "portal_type:=[`Document`, `File`] && review_state:=`published` "
             "&& modified:>1700000000 && Subject:!=`internal`",
         )
 

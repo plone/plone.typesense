@@ -5,6 +5,7 @@ from zope.interface import implementer
 
 from plone.typesense import log
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense.replacement import restore_indexes
 
 
 @implementer(INonInstallable)
@@ -69,6 +70,7 @@ def uninstall(context):
     rebuilt: the collection is derived entirely from the ZODB catalog, and
     @@typesense-convert recreates it.
     """
+    restore_indexes()
     connector = _get_connector()
     if connector is None:
         log.warning(

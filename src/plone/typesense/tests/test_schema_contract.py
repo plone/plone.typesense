@@ -13,23 +13,27 @@ import unittest
 
 from plone import api
 
+from plone.typesense.controlpanels.typesense_controlpanel.controlpanel import (
+    ITypesenseControlpanel,
+)
+from plone.typesense.mapping import MappingAdapter
+from plone.typesense.testing import PLONE_TYPESENSE_INTEGRATION_TESTING
 from plone.typesense.tests.fake_typesense import validate_document
 from plone.typesense.tests.fake_typesense import validate_schema
 from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
 
 
 def default_schema():
-    from plone.typesense.controlpanels.typesense_controlpanel.controlpanel import (
-        ITypesenseControlpanel,
-    )
-
-    schema = json.loads(json.dumps(ITypesenseControlpanel["ts_schema"].default))
-    schema["name"] = "content-1"
-    return schema
+    """The schema a new site creates its collection with."""
+    custom = ITypesenseControlpanel["ts_schema"].default
+    mapping = MappingAdapter(api.portal.get_tool("portal_catalog"))
+    return json.loads(json.dumps(mapping.get_schema("content-1", custom)))
 
 
 class TestShippedSchemaIsValid(unittest.TestCase):
     """The default ts_schema has to survive collections.create()."""
+
+    layer = PLONE_TYPESENSE_INTEGRATION_TESTING
 
     def test_default_schema_is_accepted(self):
         self.assertIsNone(validate_schema(default_schema()))

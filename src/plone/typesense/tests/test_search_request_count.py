@@ -189,7 +189,7 @@ class TestTheTwoBatchSizesAreIndependent(SearchRequestCountBase):
         results = self.results()
         self.render(Batch(results, self.PAGE_SIZE, start=0))
 
-        self.assertEqual(str(self.BULK_SIZE), self.last_search().get("per_page"))
+        self.assertEqual(str(self.BULK_SIZE), self.last_search().get("limit"))
 
     def test_the_search_page_size_still_decides_how_much_is_fetched(self):
         api.portal.set_registry_record(f"{PREFIX}.bulk_size", self.TOTAL)

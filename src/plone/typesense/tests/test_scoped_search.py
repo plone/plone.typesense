@@ -5,6 +5,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from plone.typesense.indexes import exact_key
+from plone.typesense.indexes import NOTHING
 from plone.typesense.scoped_search import (
     _generate_scoped_key,
     build_filter_by,
@@ -12,39 +14,14 @@ from plone.typesense.scoped_search import (
 
 
 class TestBuildFilterBy(unittest.TestCase):
-    """Test filter_by string generation."""
-
-    def test_single_role(self):
-        result = build_filter_by(["Anonymous"])
-        self.assertEqual(result, "allowedRolesAndUsers:=[`Anonymous`]")
-
-    def test_multiple_roles(self):
-        result = build_filter_by(["Anonymous", "Member", "user:admin"])
+    def test_the_filter_compares_exact_keys(self):
+        keys = f"{exact_key('Anonymous')}, {exact_key('user:j.doe')}"
         self.assertEqual(
-            result,
-            "allowedRolesAndUsers:=[`Anonymous`, `Member`, `user:admin`]"
+            f"exact_allowedRolesAndUsers:=[{keys}]", build_filter_by(["Anonymous", "user:j.doe"])
         )
 
-    def test_empty_list(self):
-        result = build_filter_by([])
-        self.assertEqual(result, "allowedRolesAndUsers:=[]")
-
-    def test_backtick_escaping(self):
-        result = build_filter_by(["role`with`backticks"])
-        self.assertIn("\\`", result)
-
-    def test_typical_plone_roles(self):
-        roles = [
-            "Anonymous",
-            "Authenticated",
-            "Member",
-            "user:john",
-        ]
-        result = build_filter_by(roles)
-        self.assertIn("`Anonymous`", result)
-        self.assertIn("`Authenticated`", result)
-        self.assertIn("`Member`", result)
-        self.assertIn("`user:john`", result)
+    def test_nobody_sees_nothing(self):
+        self.assertEqual(NOTHING, build_filter_by([]))
 
 
 class TestGenerateScopedKey(unittest.TestCase):

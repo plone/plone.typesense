@@ -4,7 +4,7 @@ version = "1.0.0a1"
 description = "A Plone Typesense integration"
 readme = "README.md"
 license = "GPL-2.0-only"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 authors = [
     {name = "MrTango", email = "md@derico.de"}
 ]

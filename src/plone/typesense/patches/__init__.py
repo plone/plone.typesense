@@ -10,6 +10,7 @@ from zope.component import queryUtility
 from plone.typesense import log
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.manager import TypesenseManager
+from plone.typesense.queueprocessor import document_id
 
 
 def safeSearchResults(self, REQUEST=None, **kw):
@@ -80,7 +81,9 @@ def uncatalog_object(self, uid, *args, **kwargs):
             rid = self._catalog.uids.get(uid)
             if rid is not None:
                 metadata = self._catalog.getMetadataForRID(rid)
-                uuid_to_delete = metadata.get("UID")
+                uuid_to_delete = document_id(
+                    metadata.get("portal_type"), metadata.get("UID") or None, uid
+                )
     except Exception:
         log.debug("Could not extract UID for Typesense delete: %s", uid)
 
@@ -91,6 +94,7 @@ def uncatalog_object(self, uid, *args, **kwargs):
     if uuid_to_delete and processor:
         try:
             actions = processor.actions
+            actions.remember_path(uuid_to_delete, uid)
             if uuid_to_delete in actions.index:
                 actions.index.pop(uuid_to_delete)
             if uuid_to_delete in actions.reindex:

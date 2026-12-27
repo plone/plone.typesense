@@ -32,7 +32,7 @@ class TestHighlightParams(unittest.TestCase):
     def test_highlight_disabled(self):
         manager = self._make_manager(highlight=False)
         params = manager._get_highlight_params()
-        self.assertEqual(params, {})
+        self.assertEqual("none", params["highlight_fields"])
 
     def test_highlight_enabled_defaults(self):
         manager = self._make_manager(highlight=True)

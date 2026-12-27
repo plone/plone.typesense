@@ -12,6 +12,10 @@ import json
 
 from plone import api
 from plone.typesense import log
+from plone.typesense.filters import TypesenseFilterBuilder
+from plone.typesense.indexes import exact_key
+from plone.typesense.indexes import EXACT_PREFIX
+from plone.typesense.indexes import NOTHING
 
 
 def get_allowed_roles_and_users(user=None):
@@ -26,17 +30,11 @@ def get_allowed_roles_and_users(user=None):
 
 
 def build_filter_by(allowed_roles_and_users):
-    """Build a Typesense filter_by string from allowedRolesAndUsers.
-
-    :param allowed_roles_and_users: list of role/user strings
-    :returns: filter_by string for Typesense
-    """
-    escaped = []
-    for value in allowed_roles_and_users:
-        # Escape backticks in values for Typesense
-        escaped.append(value.replace("`", "\\`"))
-    values_str = ", ".join(f"`{v}`" for v in escaped)
-    return f"allowedRolesAndUsers:=[{values_str}]"
+    """Return the ``filter_by`` that only passes what one of the roles or users may view."""
+    keys = [exact_key(value) for value in allowed_roles_and_users]
+    if not keys:
+        return NOTHING
+    return TypesenseFilterBuilder().equals(f"{EXACT_PREFIX}allowedRolesAndUsers", keys).build()
 
 
 def _generate_scoped_key(search_api_key, params):

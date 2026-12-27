@@ -1,20 +1,39 @@
+from AccessControl import getSecurityManager
+from collections import Counter
+from collections.abc import Iterable
+from collections.abc import Iterator
+from DateTime import DateTime
+from plone import api
 from Products.CMFCore.indexing import processQueue
+from Products.CMFPlone.CatalogTool import CatalogTool
+from Products.ZCTextIndex.ParseTree import ParseError
+from Products.ZCTextIndex.ParseTree import QueryError
 from zope.component import getUtility
+from zope.component import queryUtility
 from zope.interface import implementer
 from ZTUtils.Lazy import LazyMap
-from plone.typesense import interfaces, utils
-from plone.typesense.global_utilities.typesense import ITypesenseConnector
-from plone.typesense.result import BrainFactory, TypesenseResult
-from DateTime import DateTime
-from Products.CMFPlone.CatalogTool import CatalogTool
-from plone import api
-from Products.CMFCore.utils import _checkPermission
-from Products.CMFCore.permissions import AccessInactivePortalContent
+
+from plone.typesense import interfaces
 from plone.typesense import log
+from plone.typesense import utils
+from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense.global_utilities.typesense import TypesenseError
+from plone.typesense.indexes import get_index
+from plone.typesense.interfaces import Unsupported
+from plone.typesense.query import as_list
+from plone.typesense.result import BrainFactory
+from plone.typesense.result import MAX_PAGE_SIZE
+from plone.typesense.result import TypesenseResult
+
+import json
 
 
-#: Typesense rejects a search asking for more than this per page.
-MAX_PER_PAGE = 250
+#: Typesense rejects more searches than this in one request.
+MAX_SEARCHES = 50
+
+#: Without these Typesense only looks at a few of the words that start with ``univ``.
+#: ``exhaustive_search`` is no alternative, it also returns documents with only one of the words.
+SEARCH_DEFAULTS = {"max_candidates": 1_000_000, "max_filter_by_candidates": 1_000_000}
 
 
 @implementer(interfaces.ITypesenseManager)
@@ -98,9 +117,8 @@ class TypesenseManager:
         return int(self._setting("highlight_threshold", 250))
 
     def _get_highlight_params(self) -> dict:
-        """The highlighting parameters to add to a search, if it is enabled."""
         if not self.highlight:
-            return {}
+            return {"highlight_fields": "none", "highlight_full_fields": "none"}
         return {
             "highlight_start_tag": self.highlight_start_tag,
             "highlight_end_tag": self.highlight_end_tag,
@@ -111,77 +129,162 @@ class TypesenseManager:
     def connector(self):
         return getUtility(ITypesenseConnector)
 
-    def _search(self, query: dict, sort=None, start=0, **query_params) -> dict:
-        """Run one Typesense search and return the raw response.
+    @staticmethod
+    def _send_changes():
+        """Let the search find what the current transaction has changed."""
+        processor = queryUtility(interfaces.ITypesenseSearchIndexQueueProcessor, name="typesense")
+        if processor is not None:
+            processor.send_before_search()
 
-        ``query`` is what the QueryAssembler produced (``q``, ``query_by``,
-        ``filter_by``); pagination is expressed as a page number over
-        ``bulk_size``, because that is the unit TypesenseResult caches in.
+    def _run(self, searches: list) -> list:
+        """Run several searches in one request and return the raw responses.
+
+        ``multi_search`` is a POST request: the groups of a user can make a filter longer than
+        the 4000 characters Typesense accepts in a URL.
         """
+        self._send_changes()
         connector = self.connector
-        client = connector.get_client()
-        params = dict(query)
-        params.update(query_params)
+        name = connector.collection_base_name
+        searches = [{**SEARCH_DEFAULTS, **search, "collection": name} for search in searches]
+        log.debug("Typesense searches: %r", searches)
+        responses = connector.get_client().multi_search.perform({"searches": searches}, {})
+        for response in responses["results"]:
+            if "error" in response:
+                raise TypesenseError(response["error"], response.get("code", 1))
+        return responses["results"]
+
+    def _search(self, query: dict, sort=None, start=0, size=None) -> dict:
+        """Return ``size`` hits from ``start`` on."""
+        size = min(size or self.bulk_size, MAX_PAGE_SIZE)
+        fields = "id,path"
+        params = {**query, "offset": start, "limit": size, "include_fields": fields}
         if sort:
             params["sort_by"] = sort
-        # Typesense refuses per_page above 250.
-        per_page = max(1, min(int(self.bulk_size or 50), MAX_PER_PAGE))
-        params["per_page"] = per_page
-        params["page"] = int(start // per_page) + 1
-        for key, value in self._get_highlight_params().items():
-            params.setdefault(key, value)
-        log.debug("Typesense search: %r", params)
-        return client.collections[connector.collection_base_name].documents.search(
-            params
-        )
+        return self._run([{**self._get_highlight_params(), **params}])[0]
 
-    def search(self, query: dict, factory=None, **query_params) -> LazyMap:
+    def get_document(self, hit: dict) -> dict:
+        """Return all fields of the document of a hit."""
+        connector = self.connector
+        documents = connector.get_client().collections[connector.collection_base_name].documents
+        try:
+            return documents[hit["id"]].retrieve()
+        except Exception:  # NOQA W0703 - the hit itself is good enough
+            log.debug("Could not load the document %r", hit)
+            return hit
+
+    def search(self, query: dict) -> LazyMap:
+        """Return the catalog brains for a Plone query, without a permission check.
+
+        Raises ``Unsupported`` if Typesense cannot evaluate all of the query.
         """
-        @param query: The Plone query
-        @param factory: The factory that maps each typesense search result.
-            By default, get the plone catalog brain.
-        @param query_params: Parameters to pass to the search method
-            'stored_fields': the list of fields to get from stored source
-        """
-        factory = BrainFactory(self)
-        result = TypesenseResult(self, query, **query_params)
-        return LazyMap(factory, result, result.count)
+        result = TypesenseResult(self, query)
+        return LazyMap(BrainFactory(self), result, len(result), result.found)
+
+    def _visible_criteria(self, query: dict) -> dict:
+        """Return the criteria ``CatalogTool.searchResults`` adds for the current user."""
+        catalog = self.catalog
+        show_inactive = query.get("show_inactive")
+        if show_inactive is None:
+            show_inactive = catalog.allow_inactive(query)
+        user = getSecurityManager().getUser()
+        criteria = {"allowedRolesAndUsers": catalog._listAllowedRolesAndUsers(user)}
+        if not show_inactive:
+            criteria["effectiveRange"] = DateTime()
+        return criteria
 
     def search_results(self, request=None, check_perms=False, **kw):
         # Make sure any pending index tasks have been processed
         processQueue()
 
-        # The query can arrive either as a dict in `request` or as keywords,
-        # so merge both before deciding where it has to go.
-        query = request.copy() if isinstance(request, dict) else {}
-        query.update(kw)
+        catalog = self.catalog
+        search_catalog = (
+            catalog._old_searchResults if check_perms else catalog._old_unrestrictedSearchResults
+        )
+        query = {**request, **kw} if isinstance(request, dict) else dict(kw)
+        used = {*query, *as_list(query.get("sort_on"))}
+        if (
+            not (request is None or isinstance(request, dict))
+            or not self.active
+            or used.isdisjoint(utils.get_ts_only_indexes())
+        ):
+            return search_catalog(request, **kw)
 
-        if not (self.active and utils.get_ts_only_indexes().intersection(query)):
-            method = (
-                self.catalog._old_searchResults
-                if check_perms
-                else self.catalog._old_unrestrictedSearchResults
-            )
-            return method(request, **kw)
-
-        if check_perms:
-            show_inactive = query.get("show_inactive", False)
-            if isinstance(request, dict) and not show_inactive:
-                show_inactive = "show_inactive" in request
-
-            user = api.user.get_current()
-            query["allowedRolesAndUsers"] = self.catalog._listAllowedRolesAndUsers(user)
-
-            if not show_inactive and not _checkPermission(
-                AccessInactivePortalContent, self.catalog
-            ):
-                query["effectiveRange"] = DateTime()
-        orig_query = query.copy()
-        log.debug(f"Running query: {orig_query}")
         try:
+            if check_perms:
+                query.pop("allowedRolesAndUsers_range", None)
+                query.update(self._visible_criteria(query))
             return self.search(query)
+        except Unsupported as reason:
+            log.debug("portal_catalog has to evaluate %r: %s", query, reason)
+        except (ParseError, QueryError):
+            raise
         except Exception:  # NOQA W0703
-            if self.raise_search_exception is True:
+            if self.raise_search_exception:
                 raise
-            log.error(f"Error running Query: {orig_query}", exc_info=True)
-            return self.catalog._old_searchResults(request, **kw)
+            log.error("Error running query: %r", query, exc_info=True)
+        return search_catalog(request, **kw)
+
+    # -- what the replaced indexes of portal_catalog ask for
+
+    def _export(self, filter_by: str, fields: list) -> Iterator[dict]:
+        """Yield all documents that match a filter without word starts.
+
+        An export is faster than a search, but it only looks at four words with the same start.
+        """
+        self._send_changes()
+        connector = self.connector
+        documents = connector.get_client().collections[connector.collection_base_name].documents
+        params = {"include_fields": ",".join(fields)}
+        if filter_by:
+            params["filter_by"] = filter_by
+        for line in documents.export(params).splitlines():
+            yield json.loads(line)
+
+    def _search_all(self, params: dict) -> Iterator[dict]:
+        search = {**params, "limit": MAX_PAGE_SIZE, "include_fields": "path"}
+        first = self._run([search])[0]
+        yield from (hit["document"] for hit in first["hits"])
+        offsets = range(MAX_PAGE_SIZE, first["found"], MAX_PAGE_SIZE)
+        for start in range(0, len(offsets), MAX_SEARCHES):
+            batch = offsets[start : start + MAX_SEARCHES]
+            for page in self._run([{**search, "offset": offset} for offset in batch]):
+                yield from (hit["document"] for hit in page["hits"])
+
+    def _with_records(self, documents: Iterable[dict]) -> Iterator[tuple]:
+        """Yield the documents that portal_catalog knows, together with their record id."""
+        records = self.catalog._catalog.uids
+        for document in documents:
+            record = records.get(document.get("path"))
+            if record is not None:
+                yield record, document
+
+    def find_records(self, name: str, value) -> list:
+        """Return the record ids that match a query of one index, the best matches first."""
+        index = get_index(self.catalog, name)
+        try:
+            params = index.get_ts_query(name, value)
+        except Unsupported as reason:
+            log.info("Loading all values of %s for a query: %s", name, reason)
+            documents = self._with_records(self._export("", ["path", index.field]))
+            filled = index.get_filled_index(documents)
+            return list(filled.query_index(index.get_record(name, value)))
+        if index.filter_query:
+            documents = self._export(params["filter_by"], ["path"])
+        else:
+            documents = self._search_all({"q": "*", "query_by": name, **params})
+        return [record for record, _document in self._with_records(documents)]
+
+    def get_sort_values(self, name: str) -> dict:
+        """Return the sort value of every record that has one."""
+        field, condition = get_index(self.catalog, name).get_sort(name)
+        documents = self._with_records(self._export(condition, ["path", field]))
+        return {record: document[field] for record, document in documents}
+
+    def count_values(self, name: str) -> Counter:
+        """Return how many documents have each value of an index."""
+        field = get_index(self.catalog, name).field
+        counts = Counter()
+        for _record, document in self._with_records(self._export("", ["path", field])):
+            value = document.get(field)
+            counts.update(value if isinstance(value, list) else [] if value is None else [value])
+        return counts

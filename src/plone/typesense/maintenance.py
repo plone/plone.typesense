@@ -9,17 +9,18 @@ because on a large site both are the difference between finishing and being
 killed.
 """
 
-import transaction
+from itertools import islice
 from plone import api
 from zope.component import getUtility
+from ZTUtils.Lazy import LazyMap
+
+import json
+import transaction
 
 from plone.typesense import log
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.queueprocessor import document_id
-
-
-#: Typesense refuses to return more than this many documents per search page.
-SEARCH_PAGE_SIZE = 250
+from plone.typesense.queueprocessor import IndexProcessor
 
 
 def get_connector():
@@ -56,79 +57,28 @@ def get_index_batch_size(default=DEFAULT_INDEX_BATCH_SIZE):
     return _setting("index_batch_size") or _setting("bulk_size") or default
 
 
-def catalog_search(**query):
-    """Search the ZODB catalog directly, never Typesense.
-
-    ``_old_searchResults`` is the unpatched method; falling back to
-    ``searchResults`` covers the case where the patches are not loaded.
-    ZCatalog returns nothing for an empty query, so callers pass a path.
-    """
-    catalog = api.portal.get_tool("portal_catalog")
-    search = getattr(catalog, "_old_searchResults", catalog.searchResults)
-    return search(**query)
-
-
 def all_brains():
-    """Every catalogued object in the site."""
-    portal_path = "/".join(api.portal.get().getPhysicalPath())
-    return catalog_search(path=portal_path)
+    """Return every record of portal_catalog, whoever may see it.
 
-
-def iter_catalog_uids(brains=None):
-    """Stream the Typesense document ids the ZODB catalog accounts for.
-
-    Not simply the UIDs: the site root is indexed under a fixed id, so
-    comparing raw UIDs would report it as both missing and orphaned on every
-    single run.
-
-    A rebuild only walks this once, so it streams rather than collecting: on
-    a site with a hundred thousand objects, building the whole set first
-    costs memory that buys nothing and delays the first batch until the
-    entire catalog has been read.
+    It reads the records instead of searching, because a search can need Typesense.
     """
+    catalog = api.portal.get_tool("portal_catalog")._catalog
+    return LazyMap(catalog.__getitem__, list(catalog.data.keys()))
+
+
+def catalog_documents(brains=None):
+    """Yield the Typesense document id and the path of every catalogued object."""
     for brain in all_brains() if brains is None else brains:
-        if brain.UID:
-            yield document_id(brain.portal_type, brain.UID)
-
-
-def catalog_uids():
-    """The same ids as a set, for the callers that have to diff them.
-
-    ``synchronize`` compares both sides, which needs the whole set on each;
-    there is no streaming version of a set difference.  Everything that only
-    walks the ids once should use ``iter_catalog_uids``.
-    """
-    return set(iter_catalog_uids())
+        path = brain.getPath()
+        yield document_id(brain.portal_type, brain.UID or None, path), path
 
 
 def typesense_uids(connector=None):
     """The document ids currently stored in the Typesense collection."""
     connector = connector or get_connector()
-    client = connector.get_client()
-    collection = connector.collection_base_name
-    uids = set()
-    page = 1
-    while True:
-        results = client.collections[collection].documents.search(
-            {
-                "q": "*",
-                "query_by": "SearchableText",
-                "per_page": SEARCH_PAGE_SIZE,
-                "page": page,
-                "include_fields": "id",
-            }
-        )
-        hits = results.get("hits", [])
-        if not hits:
-            break
-        for hit in hits:
-            doc_id = (hit.get("document") or {}).get("id")
-            if doc_id:
-                uids.add(doc_id)
-        if page * SEARCH_PAGE_SIZE >= results.get("found", 0):
-            break
-        page += 1
-    return uids
+    documents = connector.get_client().collections[connector.collection_base_name].documents
+    exported = documents.export({"include_fields": "id"})
+    return {json.loads(line)["id"] for line in exported.splitlines()}
 
 
 def release_memory():
@@ -148,49 +98,29 @@ def release_memory():
         connection.cacheGC()
 
 
-def index_uids(uids, connector=None):
-    """Extract and send the documents for ``uids``. Returns the count sent.
-
-    ``uids`` is only iterated once, so a generator is as welcome as a set —
-    which is what keeps a full rebuild from having to hold every id at once.
-    """
-    from plone.typesense.queueprocessor import IndexProcessor
-
+def index_documents(documents, connector=None):
+    """Index pairs of a document id and a path in batches, return how many succeeded."""
     connector = connector or get_connector()
-
     processor = IndexProcessor()
-    batch_size = get_index_batch_size()
-
+    portal = api.portal.get()
+    documents = iter(documents)
     indexed = 0
-    batch = []
-
-    def flush():
-        nonlocal indexed, batch
-        if not batch:
-            return
-        try:
-            connector.index(batch)
-            indexed += len(batch)
-        except Exception as exc:  # NOQA W0703
-            # One bad batch must not abandon the rest of the site.
-            log.error("Error indexing a batch of %d documents: %s", len(batch), exc)
+    while pairs := list(islice(documents, get_index_batch_size())):
         batch = []
+        for uid, path in pairs:
+            try:
+                data = processor.get_data(uid, obj=portal.unrestrictedTraverse(path, None))
+            except Exception:  # NOQA W0703 - one bad object must not abandon the rest
+                log.exception("Could not read the values of %s.", path)
+                continue
+            if data:
+                batch.append({**data, "id": uid})
+        try:
+            indexed += len(batch) - len(connector.index(batch))
+        except Exception:  # NOQA W0703 - nor must one bad batch
+            log.exception("Could not index a batch of %d documents.", len(batch))
         transaction.savepoint(optimistic=True)
         release_memory()
-
-    for uid in uids:
-        try:
-            data = processor.get_data(uid)
-        except Exception as exc:  # NOQA W0703
-            log.warning("Could not extract index data for UID %s: %s", uid, exc)
-            continue
-        if not data:
-            continue
-        data["id"] = uid
-        batch.append(data)
-        if len(batch) >= batch_size:
-            flush()
-    flush()
     return indexed
 
 
@@ -210,7 +140,7 @@ def reindex_site(connector=None, clear=False):
     # still streamed batch by batch.
     brains = all_brains()
     total = len(brains)
-    indexed = index_uids(iter_catalog_uids(brains), connector=connector)
+    indexed = index_documents(catalog_documents(brains), connector=connector)
     log.info(
         "Reindexed %d of %d catalogued objects into '%s'.",
         indexed,
@@ -233,13 +163,13 @@ def synchronize(connector=None):
     is the point: this is the routine that can be run on a schedule.
     """
     connector = connector or get_connector()
-    in_catalog = catalog_uids()
+    in_catalog = dict(catalog_documents())
     in_typesense = typesense_uids(connector=connector)
 
-    missing = in_catalog - in_typesense
-    orphans = in_typesense - in_catalog
+    missing = {uid: path for uid, path in in_catalog.items() if uid not in in_typesense}
+    orphans = in_typesense - in_catalog.keys()
 
-    indexed = index_uids(missing, connector=connector) if missing else 0
+    indexed = index_documents(missing.items(), connector=connector)
     deleted = 0
     if orphans:
         log.info("Deleting %d orphan documents from Typesense.", len(orphans))

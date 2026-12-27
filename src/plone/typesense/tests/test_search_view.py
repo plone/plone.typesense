@@ -98,16 +98,13 @@ class TestTypesenseSearchView(unittest.TestCase):
         results = view.results()
         self.assertEqual(results, [])
 
-    def test_results_fallback_when_no_manager(self):
-        """When no ITypesenseManager utility exists, fall back to catalog."""
+    def test_results_come_from_the_catalog_that_checks_permissions(self):
         view = self._make_view({"SearchableText": "test"})
-        mock_catalog = MagicMock()
-        mock_catalog.searchResults.return_value = ["brain1"]
-        with patch("plone.typesense.browser.search.queryUtility", return_value=None):
-            with patch("plone.typesense.browser.search.api.portal.get_tool", return_value=mock_catalog):
-                results = view.results()
-        mock_catalog.searchResults.assert_called_once()
-        self.assertEqual(results, ["brain1"])
+        catalog = MagicMock()
+        with patch("plone.typesense.browser.search.api.portal.get_tool", return_value=catalog):
+            results = view.results()
+        catalog.searchResults.assert_called_once_with(SearchableText="test")
+        self.assertIs(catalog.searchResults.return_value, results)
 
 
 if __name__ == "__main__":

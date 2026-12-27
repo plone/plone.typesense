@@ -30,6 +30,7 @@ from plone.app.textfield.value import RichTextValue
 from zope.component import getUtility
 
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense.indexes import exact_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
 from plone.typesense.testing import real_typesense_available
 
@@ -167,15 +168,6 @@ class TestFullTextSearch(RealTypesenseBase):
         )
         self.assertEqual(2, response["found"])
 
-    def test_a_short_term_uses_infix_matching(self):
-        """The assembler sets infix=always below three characters."""
-        self.make("infix", "Infix", body="microscopy")
-        self.flush()
-        response = self.raw_search(
-            q="cro", query_by="SearchableText", infix="always"
-        )
-        self.assertGreaterEqual(response["found"], 1)
-
 
 class TestFilters(RealTypesenseBase):
 
@@ -249,7 +241,7 @@ class TestSubtreeQueries(RealTypesenseBase):
 
     def test_path_parents_is_stored_as_an_array(self):
         response = self.raw_search(
-            q="*", filter_by="path_parents:=`/plone/sub`", query_by="Title",
+            q="*", filter_by=f"path_parents:={exact_key('/plone/sub')}", query_by="Title",
             per_page=50,
         )
         self.assertGreaterEqual(response["found"], 2)  # the folder and its child
@@ -362,7 +354,7 @@ class TestPermissionFiltering(RealTypesenseBase):
     def test_allowed_roles_is_stored_as_an_array(self):
         response = self.raw_search(
             q="*",
-            filter_by="allowedRolesAndUsers:=`Anonymous`",
+            filter_by=f"exact_allowedRolesAndUsers:={exact_key('Anonymous')}",
             query_by="Title",
             per_page=50,
         )

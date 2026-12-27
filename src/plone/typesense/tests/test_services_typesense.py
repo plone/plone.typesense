@@ -264,7 +264,7 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.maintenance.index_uids", return_value=10
+                "plone.typesense.maintenance.index_documents", return_value=10
             ):
                 result = service.reply()
 
@@ -330,7 +330,7 @@ class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.maintenance.index_uids", return_value=5
+                "plone.typesense.maintenance.index_documents", return_value=5
             ):
                 result = service.reply()
 
@@ -350,7 +350,7 @@ class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.maintenance.index_uids",
+                "plone.typesense.maintenance.index_documents",
                 side_effect=Exception("Reindex error"),
             ):
                 result = service.reply()

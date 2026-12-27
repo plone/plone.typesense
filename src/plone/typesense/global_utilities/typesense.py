@@ -6,6 +6,7 @@ import typesense
 from plone import api
 from plone.typesense import _, log
 from plone.typesense.filters import TypesenseFilterBuilder
+from plone.typesense.mapping import MappingAdapter
 from zope.interface import Interface, implementer
 
 
@@ -33,7 +34,6 @@ class TypesenseConnector:
 
     def __init__(self):
         self.data = threading.local()
-        self.data.client = None
 
     @property
     def enabled(self):
@@ -159,16 +159,12 @@ class TypesenseConnector:
         )
 
     def get_client(self):
-        """Return the cached Typesense client for this thread, building it if
-        necessary.
+        """Return the Typesense client of this thread for the current settings.
 
         The client does its own failover across ``nodes`` and its own retries,
         which is why the resilience settings belong here rather than in
         wrapper code.
         """
-        client = getattr(self.data, "client", None)
-        if client:
-            return client
         api_key = self.get_api_key
         if not api_key:
             raise ValueError(_("No Typesense API key(s) configured"))
@@ -180,21 +176,19 @@ class TypesenseConnector:
             }
         ]
         nodes.extend(self._parse_additional_nodes())
-        self.data.client = typesense.Client(
-            {
-                "nodes": nodes,
-                "api_key": api_key,
-                "connection_timeout_seconds": (
-                    int(self.get_timeout) or DEFAULT_TIMEOUT_SECONDS
-                ),
-                "num_retries": self.get_num_retries,
-                "retry_interval_seconds": self.get_retry_interval_seconds,
-                "healthcheck_interval_seconds": (
-                    self.get_healthcheck_interval_seconds
-                ),
-            }
-        )
-        return self.data.client
+        config = {
+            "nodes": nodes,
+            "api_key": api_key,
+            "connection_timeout_seconds": int(self.get_timeout) or DEFAULT_TIMEOUT_SECONDS,
+            "num_retries": self.get_num_retries,
+            "retry_interval_seconds": self.get_retry_interval_seconds,
+            "healthcheck_interval_seconds": self.get_healthcheck_interval_seconds,
+        }
+        client = getattr(self.data, "client", None)
+        if client is None or self.data.config != config:
+            client = self.data.client = typesense.Client(config)
+            self.data.config = config
+        return client
 
     def test_connection(self):
         ts = self.get_client()
@@ -247,50 +241,44 @@ class TypesenseConnector:
             log.info(f"Collection '{self.collection_base_name}' not found, initializing.")
             self.init_collection()
 
-    def update(self, objects) -> None:
-        """Apply a partial update to each of the given documents.
+    def update(self, objects) -> list:
+        """Change only the given fields of the documents, a field with None is removed.
 
-        Each object carries only the fields that changed, so this cannot go
-        through import_(): a bulk emplace would replace the whole document and
-        drop everything the caller did not send.
+        Returns the ids Typesense does not have, those need a full index.
         """
-        if not objects:
-            return
-        self._ensure_collection()
-        ts = self.get_client()
-        documents = ts.collections[self.collection_base_name].documents
-        for obj in objects:
-            log.debug("Update document %s", obj.get("id"))
-            documents.update(
-                obj,
-                {"filter_by": TypesenseFilterBuilder().equals("id", obj["id"]).build()},
-            )
+        failures = self._import(objects, "update")
+        missing = [uid for uid, result in failures if result.get("code") == 404]
+        self._log_rejected((uid, result) for uid, result in failures if uid not in missing)
+        return missing
 
-    def index(self, objects) -> None:
-        """Index the given documents in one bulk request."""
+    def index(self, objects) -> list:
+        """Add the documents or replace them, and return the ids that were rejected."""
+        failures = self._import(objects, "upsert")
+        self._log_rejected(failures)
+        return [uid for uid, _result in failures]
+
+    @staticmethod
+    def _log_rejected(failures):
+        for uid, result in failures:
+            log.error("Typesense rejected document %s: %s", uid, result.get("error", result))
+
+    def _import(self, objects, action) -> list:
+        """Send all documents in one request and return ``(id, result)`` of the failures."""
         if not objects:
-            return
+            return []
         self._ensure_collection()
         ts = self.get_client()
         payload = "\n".join(json.dumps(obj) for obj in objects)
-        log.debug(
-            "Bulk import %d objects into '%s'.",
-            len(objects),
-            self.collection_base_name,
-        )
+        log.debug("Bulk %s of %d documents.", action, len(objects))
+        # The filters use the exact keys: a readable value of another type can be dropped.
         results = ts.collections[self.collection_base_name].documents.import_(
-            payload, {"action": "emplace"}
+            payload, {"action": action, "dirty_values": "coerce_or_drop"}
         )
-        for obj, result in zip(objects, self._import_results(results)):
-            if not result.get("success", False):
-                # One rejected document must not lose the rest of the batch,
-                # but it does have to be visible: a 400 here means the data
-                # does not match the collection schema.
-                log.error(
-                    "Typesense rejected document %s: %s",
-                    obj.get("id"),
-                    result.get("error", result),
-                )
+        return [
+            (obj["id"], result)
+            for obj, result in zip(objects, self._import_results(results))
+            if not result.get("success", False)
+        ]
 
     @staticmethod
     def _import_results(results):
@@ -339,22 +327,6 @@ class TypesenseConnector:
             log.info(f"Collection '{collection_name}' does not exist, skipping delete.")
         self.init_collection()
 
-    def _sanitize_schema_fields(self, schema: dict) -> None:
-        """Ensure every field in the schema has a 'type' key.
-
-        Existing installations may have registry data with fields missing the
-        required 'type' property (e.g. cmf_uid).  This adds 'type': 'auto' as
-        a safe default so Typesense does not reject the schema with a 400.
-        """
-        for field in schema.get("fields", []):
-            if "name" in field and "type" not in field:
-                log.warning(
-                    "Field '%s' in Typesense schema is missing 'type', "
-                    "defaulting to 'auto'.",
-                    field["name"],
-                )
-                field["type"] = "auto"
-
     def init_collection(self) -> None:
         ts = self.get_client()
         try:
@@ -362,15 +334,8 @@ class TypesenseConnector:
         except typesense.exceptions.ObjectNotFound:
             # To allow rolling updates, we work with index aliases
             aliased_index_name = self._get_next_aliased_collection_name()
-            # index_name / collection_name is part of the schema defined in
-            # self._index_config
-            index_config = self.get_ts_schema
-            index_config.update(
-                {
-                    "name": aliased_index_name,
-                }
-            )
-            self._sanitize_schema_fields(index_config)
+            mapping = MappingAdapter(api.portal.get_tool("portal_catalog"))
+            index_config = mapping.get_schema(aliased_index_name, self.get_ts_schema)
             log.info(f"Create aliased_index_name '{aliased_index_name}'...")
             ts.collections.create(index_config)
             log.info(
@@ -380,18 +345,3 @@ class TypesenseConnector:
             ts.aliases.upsert(
                 self.collection_base_name, {"collection_name": aliased_index_name}
             )
-
-    # def each(self) -> Iterator[dict[str, Any]]:
-    #     """ """
-    #     ts = self.get_client()
-    #     res = ts.collections[self._index_name].documents.search(
-    #         {
-    #             "q": "*",
-    #         }
-    #     )
-    #     if not res:
-    #         # eg: empty index
-    #         return
-    #     hits = res["hits"]["documents"]
-    #     for hit in hits:
-    #         yield hit

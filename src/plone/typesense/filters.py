@@ -131,9 +131,6 @@ class TypesenseFilterBuilder:
         """Format an equality/inequality filter, handling lists."""
         self._validate_field(field)
         if isinstance(value, (list, tuple, set)):
-            values = [self._escape(v) for v in value]
-            joined = ", ".join(values)
-            if operator == "!=":
-                return f"{field}:!=[{joined}]"
-            return f"{field}:[{joined}]"
+            joined = ", ".join(self._escape(v) for v in value)
+            return f"{field}:{operator}[{joined}]"
         return f"{field}:{operator}{self._escape(value)}"

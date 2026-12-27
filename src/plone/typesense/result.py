@@ -24,6 +24,10 @@ from zope.interface import implementer
 from ZPublisher.BaseRequest import RequestContainer
 
 
+#: Typesense returns at most this many hits per request.
+MAX_PAGE_SIZE = 250
+
+
 @implementer(ICatalogBrain)
 class TypesenseBrain:
     """A Brain containing only information indexed in Typesense."""
@@ -123,7 +127,7 @@ def BrainFactory(manager):
         if brain is None:
             # The catalog does not know this path any more; serve what
             # Typesense has rather than dropping the result.
-            brain = TypesenseBrain(record=document, catalog=catalog)
+            brain = TypesenseBrain(manager.get_document(document), catalog)
 
         if manager.highlight:
             fragments = _snippets(hit)
@@ -155,25 +159,30 @@ def _set_description(brain, description):
 
 
 class TypesenseResult:
-    """Lazily paged access to a Typesense result set.
+    """The hits of a search, loaded in pages when they are accessed.
 
-    Results are cached in buckets of ``bulk_size`` keyed by the index the
-    bucket starts at, so callers can skip around without fetching everything.
+    ``found`` counts all matches.  Like in ZCatalog, ``b_start`` with ``b_size`` or
+    ``sort_limit`` restrict the sequence itself.
     """
 
-    def __init__(self, manager, query, **query_params):
-        assert "sort" not in query_params
-        assert "start" not in query_params
+    def __init__(self, manager, query):
         self.manager = manager
-        self.bulk_size = manager.bulk_size or 50
-        qassembler = self._assembler(manager)
-        dquery, self.sort = qassembler.normalize(query)
-        self.query = qassembler(dquery)
-
-        result = manager._search(self.query, sort=self.sort, **query_params)
-        self.results = {0: result.get("hits", [])}
-        self.count = result.get("found", 0)
-        self.query_params = query_params
+        self.start = max(int(query.get("b_start") or 0), 0)
+        size = query.get("b_size")
+        limit = int(size if size is not None else query.get("sort_limit") or 0) or None
+        if size is None:
+            self.start = 0
+        self.page_size = min(limit or manager.bulk_size or 50, MAX_PAGE_SIZE)
+        assembler = self._assembler(manager)
+        criteria, sort = assembler.normalize(query)
+        self.query = assembler(criteria)
+        self.sort = sort or self.query.pop("sort_by", "")
+        self.query.pop("sort_by", None)
+        self.pages = {}
+        first = self._load_page(0)
+        self.found = first.get("found", 0)
+        available = max(self.found - self.start, 0)
+        self.count = available if limit is None else min(available, limit)
 
     @staticmethod
     def _assembler(manager):
@@ -189,48 +198,29 @@ class TypesenseResult:
         # Outside a request (upgrade steps, scripts) there is nothing to adapt.
         return TypesenseQueryAssembler(request, manager)
 
+    def _load_page(self, number):
+        start = self.start + number * self.page_size
+        result = self.manager._search(self.query, self.sort, start, self.page_size)
+        self.pages[number] = result.get("hits", [])
+        return result
+
     def __len__(self):
         return self.count
 
     def __iter__(self):
-        for i in range(self.count):
-            yield self[i]
+        for position in range(self.count):
+            yield self[position]
 
     def __getitem__(self, key):
-        """
-        Lazy loading TS results with negative index support.
-        We store the results in buckets of what the bulk size is.
-        This is so you can skip around in the indexes without needing
-        to load all the data.
-        Example(all zero based indexing here remember):
-            (525 results with bulk size 50)
-            - self[0]: 0 bucket, 0 item
-            - self[10]: 0 bucket, 10 item
-            - self[50]: 50 bucket: 0 item
-            - self[55]: 50 bucket: 5 item
-            - self[352]: 350 bucket: 2 item
-            - self[-1]: 500 bucket: 24 item
-        """
-        bulk_size = self.bulk_size
-        count = self.count
         if isinstance(key, slice):
-            start, stop, step = key.indices(count)
-            return [self[i] for i in range(start, stop, step)]
-        if key + 1 > count:
-            raise IndexError
-        if key < 0 and abs(key) > count:
-            raise IndexError
-        # Work in absolute terms: a negative index is just an offset from the
-        # end, and the bucket it lands in follows from that.
-        absolute = key if key >= 0 else count + key
-        result_key = (absolute // bulk_size) * bulk_size
-        result_index = absolute % bulk_size
-
-        if result_key not in self.results:
-            self.results[result_key] = self.manager._search(
-                self.query, sort=self.sort, start=result_key, **self.query_params
-            ).get("hits", [])
-        bucket = self.results[result_key]
-        if result_index >= len(bucket):
+            return [self[position] for position in range(*key.indices(self.count))]
+        position = key if key >= 0 else self.count + key
+        if not 0 <= position < self.count:
             raise IndexError(key)
-        return bucket[result_index]
+        number, offset = divmod(position, self.page_size)
+        if number not in self.pages:
+            self._load_page(number)
+        page = self.pages[number]
+        if offset >= len(page):
+            raise IndexError(key)
+        return page[offset]

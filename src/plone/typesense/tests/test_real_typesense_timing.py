@@ -1,22 +1,13 @@
 """What a search and a rebuild cost in time, against a real server.
 
-Stages 10.1 and 10.2 of ``plans/NEXT-STEPS.md``.  Everything else in this
-suite measures *correctness*, and ``test_search_request_count.py`` measures
-*request counts* -- which says nothing about how long a request takes.  The
-premise of this package is that Typesense is cheaper than a ZODB catalog, and
-until this module existed that premise had never been put on a clock.
+The other real-server tests check that results are correct, and
+``test_search_request_count.py`` counts requests, which says nothing about how
+long a request takes.
 
-Two things are measured here:
-
-* **10.2 -- one search round trip**, the patched ``searchResults`` (Typesense)
-  against ``_old_searchResults`` (the unpatched ZCatalog) over the same corpus
-  and the same query.  Both paths are also asserted to return the *same*
-  documents, because a timing comparison between two different result sets
-  would be meaningless.
-* **10.1 -- where a rebuild's time goes.**  ``index_uids`` resolves every
-  object with ``uuidToObject``, which is a catalog lookup per object even
-  though the walk already holds the brain.  10.1 left that deliberately
-  unchanged pending a measurement; this is the measurement.
+This measures one search round trip, the patched ``searchResults`` (Typesense)
+against ``_old_searchResults`` (the unpatched ZCatalog) over the same corpus and
+the same query.  Both have to return the same documents, because comparing the
+time of two different result sets would be meaningless.
 
 Run it with a server, and make the corpus as big as you have patience for::
 
@@ -33,9 +24,7 @@ import os
 import statistics
 import time
 
-from plone.app.uuid.utils import uuidToObject
 from plone.typesense import maintenance
-from plone.typesense.queueprocessor import IndexProcessor
 from plone.typesense.tests.test_real_typesense_contract import RealTypesenseBase
 
 #: Documents in the corpus.  Small by default so the ordinary real-server run
@@ -301,48 +290,3 @@ class TestRebuildThroughput(RealTimingBase):
             self.CORPUS_SIZE,
             len(self.catalog.searchResults(SearchableText=COMMON)),
         )
-
-    def test_where_a_rebuild_spends_its_time(self):
-        """How much of a rebuild is the ``uuidToObject`` lookup per object.
-
-        10.1 left ``IndexProcessor.get_data`` taking a UID rather than the
-        brain the walk already has, on the grounds that the saving was
-        unmeasured.  This measures it: resolve-only against
-        resolve-and-extract, both with a warm ZODB cache, so the difference is
-        the lookup and not the disk.
-        """
-        uids = [
-            uid for uid in maintenance.iter_catalog_uids() if uid != "/"
-        ]
-        processor = IndexProcessor()
-
-        # Warm the cache once, so neither number below is paying for I/O the
-        # other one already did.
-        for uid in uids:
-            uuidToObject(uid, unrestricted=True)
-
-        start = time.perf_counter()
-        for uid in uids:
-            uuidToObject(uid, unrestricted=True)
-        resolve = time.perf_counter() - start
-
-        start = time.perf_counter()
-        for uid in uids:
-            processor.get_data(uid)
-        extract = time.perf_counter() - start
-
-        share = (resolve / extract * 100) if extract else float("nan")
-        _report(
-            f"10.1 -- extracting {len(uids)} documents",
-            [
-                ("uuidToObject only", f"{resolve:.2f} s "
-                                      f"({resolve / len(uids) * 1000:.3f} ms each)"),
-                ("get_data (resolve + every index)",
-                 f"{extract:.2f} s "
-                 f"({extract / len(uids) * 1000:.3f} ms each)"),
-                ("the lookup's share of extraction", f"{share:.1f} %"),
-            ],
-        )
-
-        self.assertEqual(len(uids), len(set(uids)))
-        self.assertGreater(extract, 0)

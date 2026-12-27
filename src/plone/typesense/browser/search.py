@@ -8,10 +8,6 @@ passes the raw query text directly to the Typesense manager.
 
 from plone import api
 from Products.Five.browser import BrowserView
-from zope.component import queryUtility
-
-from plone.typesense import log
-from plone.typesense.interfaces import ITypesenseManager
 
 
 class TypesenseSearchView(BrowserView):
@@ -48,18 +44,9 @@ class TypesenseSearchView(BrowserView):
         if not query:
             return []
 
-        manager = queryUtility(ITypesenseManager)
-        if manager is None or not getattr(manager, "enabled", False):
-            # Fallback to standard catalog search
-            catalog = api.portal.get_tool("portal_catalog")
-            return catalog.searchResults(**query)
-
-        try:
-            return manager.search(query)
-        except Exception:
-            log.error("Typesense search failed, falling back to catalog", exc_info=True)
-            catalog = api.portal.get_tool("portal_catalog")
-            return catalog.searchResults(**query)
+        # The catalog only returns what the user may see, the manager would return everything.
+        catalog = api.portal.get_tool("portal_catalog")
+        return catalog.searchResults(**query)
 
     def _build_query(self):
         """Build a clean query dict from the request.

@@ -138,71 +138,33 @@ class ITypesenseControlpanel(Interface):
     )
 
     ts_schema = schema.JSONField(
-        title=_("Typesense Schema"),
-        description=_("Enter a JSON-formatted Typesense schema configuration."),
+        title=_("Additional Typesense schema options"),
+        description=_(
+            "The fields come from the indexes of portal_catalog. Add options here, such as a "
+            "facet, a language for stemming, or fields of your own. Rebuild the collection "
+            "after a change.",
+        ),
         schema=json.dumps({}, indent=2),
         default={
-            "name": None,
             "fields": [
-                {"name": ".*", "type": "auto" },
-                {"name": "cmf_uid", "type": "int64", "index": False,
-                 "optional": True},
-                {"name": "path", "type": "string", "sort": True},
-                # Typesense filter_by has no prefix operator, so a subtree
-                # query is expressed as an exact match against every ancestor
-                # path. See indexes.TExtendedPathIndex.
-                {"name": "path_parents", "type": "string[]", "facet": False},
-                {"name": "path_depth", "type": "int32", "facet": False},
-                {"name": "Title", "type": "string", "infix": True},
-                {"name": "sortable_title", "type": "string", "sort": True},
-                # GopipIndex yields an integer position, and nothing at all for
-                # the site root, so this is int32 and optional -- not the
-                # string it used to be declared as.
-                {"name": "getObjPositionInParent", "type": "int32",
-                 "sort": True, "optional": True},
-                {"name": "Description", "type": "string"},
-                {"name": "SearchableText", "type": "string", "infix": True},
-                {"name": "language", "type": "string", "facet": True, "optional": True},
-                {"name": "portal_type", "type": "string", "facet": True},
+                {"name": ".*", "type": "auto"},
+                {"name": "Subject", "type": "string[]", "facet": True},
                 {"name": "Type", "type": "string", "facet": True},
-                # Content without a workflow has no review_state at all, so these
-                # are optional: Typesense rejects the whole document if a
-                # required field is missing.
-                {"name": "review_state", "type": "string", "facet": True,
-                 "optional": True},
-                {"name": "total_comments", "type": "int32", "facet": False, "optional": True},
-                {"name": "Subject", "type": "string[]", "facet": True,
-                 "optional": True},
-                {"name": "allowedRolesAndUsers", "type": "string[]", "facet": False,
-                 "optional": True},
-                {"name": "Date", "type": "int64", "facet": False},
-                {"name": "created", "type": "int64", "facet": False},
-                {"name": "modified", "type": "int64", "facet": False},
-                {"name": "effective", "type": "int64", "facet": False},
-                {"name": "expires", "type": "int64", "facet": False},
-                # DateRangeIndex writes its two ends as flat int64 fields
-                # rather than a nested object; the collection does not enable
-                # nested fields.
-                {"name": "effectiveRange1", "type": "int64", "facet": False,
-                 "optional": True},
-                {"name": "effectiveRange2", "type": "int64", "facet": False,
-                 "optional": True},
+                {"name": "language", "type": "string", "facet": True},
+                {"name": "portal_type", "type": "string", "facet": True},
+                {"name": "review_state", "type": "string", "facet": True},
             ],
-            # No default_sorting_field: Typesense only accepts a numeric,
-            # non-optional field there, and there is no natural one. Without
-            # it results come back by relevance (_text_match), which is what
-            # the query assembler asks for anyway.
-            "token_separators": ["-"],
         },
         required=True,
     )
 
     ts_only_indexes = schema.List(
         title=_(
-            u"Typesense only indexes",
+            u"Indexes that Typesense answers",
         ),
         description=_(
-            u"One index name per line.",
+            u"Queries with one of these indexes go to Typesense, one name per line. "
+            u"@@typesense-indexes also removes their data from portal_catalog.",
         ),
         value_type=schema.TextLine(
             title=u"index",

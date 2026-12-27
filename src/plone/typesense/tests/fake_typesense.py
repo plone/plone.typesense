@@ -21,11 +21,14 @@ Usage::
 """
 
 import json
+import re
 import socket
 import threading
+import unicodedata
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
+from urllib.parse import unquote
 from urllib.parse import urlparse
 
 
@@ -230,6 +233,9 @@ class FakeTypesenseServer:
         if segments[:1] == ["aliases"]:
             return self._handle_alias(method, segments, body)
 
+        if segments == ["multi_search"]:
+            return self._handle_multi_search(json.loads(body))
+
         if segments[:1] == ["collections"]:
             return self._handle_collection(method, segments, body, params)
 
@@ -306,7 +312,12 @@ class FakeTypesenseServer:
 
         # /collections/{name}/documents/import
         if len(segments) == 4 and segments[3] == "import":
-            return self._handle_import(store, body, self.collections[name])
+            action = (params.get("action") or ["create"])[0]
+            return self._handle_import(store, body, self.collections[name], action)
+
+        # /collections/{name}/documents/export
+        if len(segments) == 4 and segments[3] == "export":
+            return self._handle_export(store, params)
 
         # /collections/{name}/documents/search
         if len(segments) == 4 and segments[3] == "search":
@@ -314,7 +325,7 @@ class FakeTypesenseServer:
 
         # /collections/{name}/documents/{id}
         if len(segments) == 4:
-            doc_id = segments[3]
+            doc_id = unquote(segments[3])
             if method == "GET":
                 if doc_id not in store:
                     return 404, {"message": "Not Found"}, False
@@ -351,7 +362,29 @@ class FakeTypesenseServer:
 
         return 404, {"message": "Not Found"}, False
 
-    def _handle_import(self, store, body, schema=None):
+    def _handle_multi_search(self, body):
+        """Answer each search on its own, an error does not affect the others."""
+        results = []
+        for search in body["searches"]:
+            name = self.resolve(search["collection"])
+            if name not in self.collections:
+                results.append({"code": 404, "error": "Not found."})
+                continue
+            params = {key: [str(value)] for key, value in search.items()}
+            store = self.documents.setdefault(name, {})
+            status, payload, _raw = self._handle_search(store, params)
+            if status != 200:
+                payload = {"code": status, "error": payload["message"]}
+            results.append(payload)
+        return 200, {"results": results}, False
+
+    def _handle_export(self, store, params):
+        filter_by = (params.get("filter_by") or [""])[0]
+        docs = [doc for doc in store.values() if evaluate_filter(filter_by, doc)]
+        fields = _included_fields(params)
+        return 200, "\n".join(json.dumps(_only(doc, fields)) for doc in docs), True
+
+    def _handle_import(self, store, body, schema=None, action="create"):
         lines = [line for line in (body or "").split("\n") if line.strip()]
         results = []
         for line in lines:
@@ -360,11 +393,18 @@ class FakeTypesenseServer:
             except ValueError as exc:
                 results.append(json.dumps({"success": False, "error": str(exc)}))
                 continue
+            doc_id = str(doc.get("id", len(store)))
+            if action == "update":
+                if doc_id not in store:
+                    error = f"Could not find a document with id: {doc_id}"
+                    results.append(json.dumps({"code": 404, "error": error, "success": False}))
+                    continue
+                doc = {**store[doc_id], **doc}
+            doc = {name: value for name, value in doc.items() if value is not None}
             problem = validate_document(schema or {}, doc)
             if problem:
                 results.append(json.dumps({"success": False, "error": problem}))
                 continue
-            doc_id = str(doc.get("id", len(store)))
             doc["id"] = doc_id
             store[doc_id] = doc
             results.append(json.dumps({"success": True}))
@@ -404,8 +444,10 @@ class FakeTypesenseServer:
         query_by = (params.get("query_by") or [""])[0].split(",")
         filter_by = (params.get("filter_by") or [""])[0]
         sort_by = (params.get("sort_by") or [""])[0]
-        per_page = int((params.get("per_page") or ["250"])[0])
+        limit = int((params.get("limit") or params.get("per_page") or ["10"])[0])
         page = int((params.get("page") or ["1"])[0])
+        offset = int((params.get("offset") or [(page - 1) * limit])[0])
+        prefix = (params.get("prefix") or ["true"])[0].lower() == "true"
 
         docs = list(store.values())
 
@@ -416,27 +458,13 @@ class FakeTypesenseServer:
                 return 400, {"message": str(exc)}, False
 
         if query not in ("*", ""):
-            needle = query.lower()
-            matched = []
-            for doc in docs:
-                fields = query_by if any(query_by) else list(doc)
-                for field in fields:
-                    value = doc.get(field.strip())
-                    if isinstance(value, str) and needle in value.lower():
-                        matched.append(doc)
-                        break
-                    if isinstance(value, list) and any(
-                        isinstance(v, str) and needle in v.lower() for v in value
-                    ):
-                        matched.append(doc)
-                        break
-            docs = matched
+            docs = [doc for doc in docs if _matches_query(query, query_by, prefix, doc)]
 
         docs = self._sort(docs, sort_by)
 
         found = len(docs)
-        start = (page - 1) * per_page
-        window = docs[start : start + per_page]
+        fields = _included_fields(params)
+        window = [_only(doc, fields) for doc in docs[offset : offset + limit]]
         return (
             200,
             {
@@ -453,7 +481,7 @@ class FakeTypesenseServer:
         """Apply the leading sortable clause of a Typesense sort_by string."""
         for clause in (c.strip() for c in sort_by.split(",") if c.strip()):
             field, _, direction = clause.partition(":")
-            if field.startswith("_"):
+            if field.startswith(("_", " ")) or "_eval" in clause:
                 # _text_match and friends: the fake does not score.
                 continue
             reverse = direction.strip().lower() == "desc"
@@ -463,6 +491,50 @@ class FakeTypesenseServer:
                 reverse=reverse,
             )
         return docs
+
+
+def _included_fields(params):
+    return [name for name in (params.get("include_fields") or [""])[0].split(",") if name]
+
+
+def _only(doc, fields):
+    return {name: doc[name] for name in fields if name in doc} if fields else doc
+
+
+def _tokens(value):
+    """Split a text into words without case and accents, as Typesense does."""
+    texts = value if isinstance(value, list) else [value]
+    folded = unicodedata.normalize("NFKD", " ".join(str(text) for text in texts)).lower()
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    return re.findall(r"\w+", folded)
+
+
+def _matches_query(query, query_by, prefix, doc):
+    """All words of ``q`` have to be in the text, the last one can be the start of a word."""
+    words = [word for field in query_by for word in _tokens(doc.get(field.strip(), ""))]
+    text = f" {' '.join(words)} "
+    terms = re.findall(r'(-?)("[^"]*"|\S+)', query)
+    for position, (excluded, term) in enumerate(terms):
+        needle = " ".join(_tokens(term))
+        starts = prefix and position == len(terms) - 1 and not term.startswith('"')
+        found = f" {needle}" in text if starts else f" {needle} " in text
+        if found == bool(excluded):
+            return False
+    return True
+
+
+def _matches_words(condition, value):
+    """``field:word``, ``field:start*`` and ``field:!word`` look at single words."""
+    condition = condition.strip("`")
+    excluded = condition.startswith("!")
+    word = condition.lstrip("!")
+    needle = (_tokens(word) or [""])[0]
+    words = _tokens(value) if value else []
+    if word.endswith("*"):
+        found = any(candidate.startswith(needle) for candidate in words)
+    else:
+        found = needle in words
+    return found != excluded
 
 
 class FilterSyntaxError(ValueError):
@@ -722,7 +794,8 @@ def _evaluate_condition(expr, doc):
         wanted = [_coerce(v) for v in inner.split(",") if v.strip()]
         return any(_contains(value, w) for w in wanted)
 
-    # Bare `field:value` is Typesense's loose match.
+    if value is None or isinstance(value, str):
+        return _matches_words(rest, value)
     return _contains(value, _coerce(rest))
 
 

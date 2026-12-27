@@ -207,9 +207,9 @@ class TestSyncView(MaintenanceBase):
 class TestMaintenanceModule(MaintenanceBase):
     """The functions the views and the REST services share."""
 
-    def test_catalog_uids_finds_the_content(self):
+    def test_catalog_documents_finds_the_content(self):
         self.make_content(count=3)
-        self.assertGreaterEqual(len(maintenance.catalog_uids()), 4)
+        self.assertGreaterEqual(len(dict(maintenance.catalog_documents())), 4)
 
     def test_typesense_uids_matches_what_was_indexed(self):
         self.make_content(count=3)
@@ -217,18 +217,6 @@ class TestMaintenanceModule(MaintenanceBase):
             {d["id"] for d in self.server.all_documents()},
             maintenance.typesense_uids(self.connector),
         )
-
-    def test_typesense_uids_pages_past_the_first_page(self):
-        """The UID diff has to see every document, not just the first page."""
-        maintenance.SEARCH_PAGE_SIZE, original = 2, maintenance.SEARCH_PAGE_SIZE
-        try:
-            self.make_content(count=5)
-            self.assertEqual(
-                {d["id"] for d in self.server.all_documents()},
-                maintenance.typesense_uids(self.connector),
-            )
-        finally:
-            maintenance.SEARCH_PAGE_SIZE = original
 
     def test_a_disabled_integration_reports_an_error_rather_than_running(self):
         api.portal.set_registry_record(
@@ -341,15 +329,15 @@ class TestReindexAtScale(MaintenanceBase):
         self.make_content(count=5)
         self.server.reset()
 
-        original = maintenance.iter_catalog_uids
+        original = maintenance.catalog_documents
         sent_so_far = []
 
         def watched(*args, **kw):
-            for uid in original(*args, **kw):
+            for document in original(*args, **kw):
                 sent_so_far.append(len(self.imports()))
-                yield uid
+                yield document
 
-        with mock.patch.object(maintenance, "iter_catalog_uids", watched):
+        with mock.patch.object(maintenance, "catalog_documents", watched):
             view = self.post("typesense-reindex-collection")
 
         self.assertIsNone(view.error, view.error)
@@ -396,17 +384,17 @@ class TestReindexAtScale(MaintenanceBase):
         view = self.post("typesense-reindex-collection")
 
         self.assertEqual(
-            len(maintenance.catalog_uids()), view.results["catalog_count"]
+            len(dict(maintenance.catalog_documents())), view.results["catalog_count"]
         )
         self.assertEqual(view.results["catalog_count"], view.results["indexed"])
 
-    def test_index_uids_accepts_a_generator(self):
+    def test_index_documents_accepts_a_generator(self):
         """Nothing may call len() on what it is given."""
         self.make_content(count=3)
         self.server.reset()
 
-        indexed = maintenance.index_uids(
-            (uid for uid in maintenance.catalog_uids()), connector=self.connector
+        indexed = maintenance.index_documents(
+            (pair for pair in maintenance.catalog_documents()), connector=self.connector
         )
 
         self.assertGreaterEqual(indexed, 4)

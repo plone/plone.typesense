@@ -112,9 +112,12 @@ def _snippets(hit):
 
 
 def BrainFactory(manager):
+    catalog = manager.catalog
+    zcatalog = catalog._catalog
+    highlight = manager.highlight
+    highlight_threshold = manager.highlight_threshold
+
     def factory(hit: dict) -> Union[AbstractCatalogBrain, TypesenseBrain, None]:
-        catalog = manager.catalog
-        zcatalog = catalog._catalog
         document = _document_of(hit)
         path = document.get("path")
         if isinstance(path, (list, tuple, set)):
@@ -129,14 +132,14 @@ def BrainFactory(manager):
             # Typesense has rather than dropping the result.
             brain = TypesenseBrain(manager.get_document(document), catalog)
 
-        if manager.highlight:
+        if highlight:
             fragments = _snippets(hit)
             if fragments:
                 kept = []
                 length = 0
                 for idx, fragment in enumerate(fragments):
                     length += len(fragment)
-                    if idx > 0 and length > manager.highlight_threshold:
+                    if idx > 0 and length > highlight_threshold:
                         break
                     kept.append(fragment)
                 _set_description(brain, " ... ".join(kept))

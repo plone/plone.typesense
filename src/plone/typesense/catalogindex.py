@@ -7,6 +7,7 @@ from Acquisition import aq_parent
 from BTrees.IIBTree import IIBucket
 from BTrees.IIBTree import IISet
 from OFS.SimpleItem import SimpleItem
+from Products.PluginIndexes.interfaces import ITransposeQuery
 from Products.ZCatalog.query import IndexQuery
 from Products.ZCTextIndex.ParseTree import ParseError
 from Products.ZCTextIndex.QueryParser import QueryParser
@@ -17,10 +18,16 @@ from zope.interface import implementedBy
 
 from plone.typesense import log
 from plone.typesense.interfaces import ITypesenseManager
+from plone.typesense.query import QueryAssembler
 
 from collections import defaultdict
+from functools import cached_property
 
 import sys
+
+
+#: The query option that carries the ``_Answer`` to all replaced indexes of a query.
+ANSWER = "typesense_answer"
 
 
 def _setting(name):
@@ -53,7 +60,7 @@ class TypesenseIndex(SimpleItem):
         index = aq_base(index)
         self.id = index.id
         self.replaced = index
-        directlyProvides(self, implementedBy(type(index)))
+        directlyProvides(self, ITransposeQuery, implementedBy(type(index)))
 
     def __getattr__(self, name):
         if name.startswith("_") or name == "replaced":
@@ -114,9 +121,36 @@ class TypesenseIndex(SimpleItem):
             return None
         return self.query_index(record, resultset), (self.id,)
 
+    @property
+    def query_options(self):
+        return (*self.replaced.query_options, ANSWER)
+
+    def make_query(self, query):
+        """Attach the answer to the whole query to the criterion of this index.
+
+        ZCatalog calls this before it asks the indexes one by one.  A navigation asks for the few
+        pages below a folder that everybody may see: on its own, the second criterion would load
+        nearly all records of the site.
+        """
+        has_separate_options = any(key.startswith(f"{self.id}_") for key in query)
+        if self.id not in query or has_separate_options:
+            return query
+        query = dict(query)
+        answer = query.setdefault(ANSWER, _Answer(dict(query)))
+        value = query[self.id]
+        options = value if isinstance(value, dict) else {"query": value}
+        query[self.id] = {**options, ANSWER: answer}
+        return query
+
+    def getIndexNames(self):
+        return (self.id,)
+
     def query_index(self, record, resultset=None):
         manager = getUtility(ITypesenseManager)
+        answer = record.get(ANSWER)
         try:
+            if answer is not None and self.id in answer.names:
+                return answer.records
             if isinstance(aq_base(self.replaced), ZCTextIndex):
                 return self._query_text(manager, " ".join(record.keys))
             return IISet(manager.find_records(self.id, record))
@@ -163,6 +197,33 @@ class TypesenseIndex(SimpleItem):
 InitializeClass(TypesenseIndex)
 
 
+class _Answer:
+    """The records that match all criteria of a query that Typesense can evaluate together."""
+
+    def __init__(self, query):
+        self.query = query
+
+    @cached_property
+    def _part(self):
+        manager = getUtility(ITypesenseManager)
+        return QueryAssembler(None, manager).get_supported_part(self.query)
+
+    @property
+    def names(self):
+        return self._part[0]
+
+    @cached_property
+    def records(self):
+        _names, params, is_text = self._part
+        records = getUtility(ITypesenseManager).run_record_search(params, is_text)
+        return _ranked(records) if is_text else IISet(records)
+
+
+def _ranked(records):
+    """Return the records with a score that keeps their order."""
+    return IIBucket({record: len(records) - n for n, record in enumerate(records)})
+
+
 class _Words:
     """Looks up the words of a parsed text query, which combines the results itself."""
 
@@ -171,8 +232,7 @@ class _Words:
         self.name = name
 
     def _find(self, text):
-        records = self.manager.find_records(self.name, text)
-        return IIBucket({record: len(records) - n for n, record in enumerate(records)})
+        return _ranked(self.manager.find_records(self.name, text))
 
     def search(self, word):
         return self._find(word)

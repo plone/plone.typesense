@@ -101,6 +101,7 @@ def filter_queries(brains, site_path):
         "portal_type: unknown": {"portal_type": "No Such Type"},
         "portal_type: other case": {"portal_type": types[0].lower()},
         "portal_type: empty list": {"portal_type": []},
+        "portal_type: None": {"portal_type": None, "review_state": "published"},
         "review_state": {"review_state": "published"},
         "Subject": {"Subject": tags[0]},
         "Subject: any of": {"Subject": {"query": tags[:2], "operator": "or"}},
@@ -182,6 +183,15 @@ def mixed_queries(brains, site_path):
         "listing by two indexes": {
             "path": section,
             "sort_on": ("portal_type", "sortable_title"),
+        },
+        "text and a path without its start": {
+            "SearchableText": f"{words[0]}*",
+            "path": {"query": section.rsplit("/", 1)[1], "level": -1},
+        },
+        "titles from m on in a section, by position": {
+            "path": section,
+            "sortable_title": {"query": "m", "range": "min"},
+            "sort_on": "getObjPositionInParent",
         },
         "navigation": {
             "path": {"query": section, "depth": 1},

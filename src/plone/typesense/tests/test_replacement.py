@@ -277,6 +277,18 @@ class TestReplacedOtherIndexes(ReplacementTestCase):
         self.assertEqual(set(self.replaced), replaced_indexes(self.catalog))
         self.assertEqual(["bagel"], self.ids(Subject="Zürich"))
 
+    def test_one_request_answers_all_criteria_zcatalog_sorts_by_position(self):
+        path = "/".join(self.portal.getPhysicalPath())
+        before = len(self.server.requests)
+        brains = self.catalog(
+            path={"query": path, "depth": 1},
+            portal_type="Document",
+            is_folderish=False,
+            sort_on="getObjPositionInParent",
+        )
+        self.assertEqual(["bagel", "toast"], [brain.getId for brain in brains])
+        self.assertEqual(1, len(self.server.requests) - before)
+
     def test_moving_a_folder(self):
         self.portal.portal_types["Folder"].global_allow = True
         folder = api.content.create(self.portal, "Folder", "breakfast")

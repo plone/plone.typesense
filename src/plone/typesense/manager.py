@@ -202,6 +202,8 @@ class TypesenseManager:
         )
         query = {**request, **kw} if isinstance(request, dict) else dict(kw)
         used = {*query, *as_list(query.get("sort_on"))}
+        if check_perms:
+            used |= {"allowedRolesAndUsers", "effectiveRange"}
         if (
             not (request is None or isinstance(request, dict))
             or not self.active
@@ -268,10 +270,14 @@ class TypesenseManager:
             documents = self._with_records(self._export("", ["path", index.field]))
             filled = index.get_filled_index(documents)
             return list(filled.query_index(index.get_record(name, value)))
-        if index.filter_query:
-            documents = self._export(params["filter_by"], ["path"])
+        return self.run_record_search(params, is_text=not index.filter_query)
+
+    def run_record_search(self, params: dict, is_text: bool) -> list:
+        """Return the record ids a search finds, the best matches of a text search first."""
+        if is_text:
+            documents = self._search_all({"q": "*", "query_by": "Title", **params})
         else:
-            documents = self._search_all({"q": "*", "query_by": name, **params})
+            documents = self._export(params["filter_by"], ["path"])
         return [record for record, _document in self._with_records(documents)]
 
     def get_sort_values(self, name: str) -> dict:

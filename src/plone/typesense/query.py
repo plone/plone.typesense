@@ -82,11 +82,7 @@ class QueryAssembler:
                     log.error("%s is missing in portal_catalog, run the upgrade steps.", name)
                     filters.append(NOTHING)
                 continue
-            index = get_index(catalog, name)
-            if index is None:
-                raise Unsupported(f"the type of the index {name}")
-            if any(key.startswith(f"{name}_") and key not in catalog.indexes for key in dquery):
-                raise Unsupported(f"options of {name} as separate keys")
+            index = self._get_supported_index(name, dquery)
             if index.filter_query:
                 filters.append(index.get_ts_query(name, value)["filter_by"])
             else:
@@ -99,6 +95,42 @@ class QueryAssembler:
         if filters:
             params["filter_by"] = " && ".join(f"({expression})" for expression in filters)
         return params
+
+    def _get_supported_index(self, name, query):
+        indexes = self.catalog._catalog.indexes
+        index = get_index(self.catalog, name)
+        if index is None:
+            raise Unsupported(f"the type of the index {name}")
+        if any(key.startswith(f"{name}_") and key not in indexes for key in query):
+            raise Unsupported(f"options of {name} as separate keys")
+        return index
+
+    def get_supported_part(self, query):
+        """Return the names of the indexes that Typesense can evaluate, a search for them and
+        whether that is a text search.
+
+        ZCatalog evaluates the other criteria and combines the results.
+        """
+        names, filters, text, is_text = [], [], {}, False
+        for name in sorted(query, key=lambda name: name != "SearchableText"):
+            if name not in self.catalog._catalog.indexes:
+                continue
+            try:
+                index = self._get_supported_index(name, query)
+                if index.filter_query or text:
+                    filters.append(index.get_ts_filter(name, query[name]))
+                else:
+                    text = index.get_ts_query(name, query[name])
+            except Unsupported as reason:
+                log.debug("portal_catalog has to evaluate %s: %s", name, reason)
+            else:
+                names.append(name)
+                is_text = is_text or not index.filter_query
+        if "filter_by" in text:
+            filters.append(text.pop("filter_by"))
+        if filters:
+            text["filter_by"] = " && ".join(f"({expression})" for expression in filters)
+        return names, text, is_text
 
     @staticmethod
     def _search_texts(texts, filters):

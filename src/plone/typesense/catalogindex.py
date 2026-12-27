@@ -8,6 +8,7 @@ from BTrees.IIBTree import IIBucket
 from BTrees.IIBTree import IISet
 from OFS.SimpleItem import SimpleItem
 from Products.PluginIndexes.interfaces import ITransposeQuery
+from Products.PluginIndexes.KeywordIndex.KeywordIndex import KeywordIndex
 from Products.ZCatalog.query import IndexQuery
 from Products.ZCTextIndex.ParseTree import ParseError
 from Products.ZCTextIndex.QueryParser import QueryParser
@@ -190,7 +191,10 @@ class TypesenseIndex(SimpleItem):
 
     @property
     def _index(self):
-        # plone.app.vocabularies reads the tags from here.
+        # plone.app.vocabularies reads the tags from here.  plone.app.uuid also looks here first,
+        # and has a query for indexes without it.
+        if not isinstance(aq_base(self.replaced), KeywordIndex):
+            raise AttributeError("_index")
         return self.uniqueValues()
 
 

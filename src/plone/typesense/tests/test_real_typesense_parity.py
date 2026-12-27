@@ -117,11 +117,20 @@ class TestSameResultsAsTheCatalog(RealTypesenseBase):
         expected = self.answers(queries)
         self.assertGreater(sum(1 for count, _brains in expected.values() if count), 100)
 
+        values = {
+            name: dict(self.catalog._catalog.getIndex(name).uniqueValues(withLengths=1))
+            for name in ("Subject", "portal_type", "review_state", "Type", "getId")
+        }
+
         api.portal.set_registry_record("plone.typesense.typesense_controlpanel.enabled", True)
         maintenance.reindex_site(clear=True)
         replace_indexes(names)
         transaction.commit()
 
+        for name, counts in values.items():
+            with self.subTest(values=name):
+                index = self.catalog._catalog.getIndex(name)
+                self.assertEqual(counts, dict(index.uniqueValues(withLengths=1)))
         for (user, name), (count, found) in self.answers(queries).items():
             with self.subTest(query=name, user=user or "anonymous", catalog=queries[name]):
                 expected_count, expected_brains = expected[user, name]

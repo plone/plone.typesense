@@ -8,6 +8,7 @@ from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
 from plone.app.testing import TEST_USER_NAME
 from plone.app.testing import login
+from plone.app.uuid.utils import uuidToPhysicalPath
 from plone.registry.interfaces import IRegistry
 from plone.restapi.search.handler import SearchHandler
 from plone.typesense import maintenance
@@ -239,6 +240,12 @@ class TestReplacedOtherIndexes(ReplacementTestCase):
 
     def test_an_object_by_its_uid(self):
         self.assertEqual(self.page, api.content.get(UID=api.content.get_uuid(self.page)))
+
+    def test_a_link_is_resolved_with_one_request(self):
+        uid = api.content.get_uuid(self.page)
+        before = len(self.server.requests)
+        self.assertEqual("/".join(self.page.getPhysicalPath()), uuidToPhysicalPath(uid))
+        self.assertEqual(1, len(self.server.requests) - before)
 
     def test_new_content_can_be_found_by_its_uid_right_away(self):
         page = self.create("pretzel", "Pretzel")

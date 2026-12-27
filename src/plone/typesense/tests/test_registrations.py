@@ -154,7 +154,7 @@ class TestUpgradeSteps(RegistrationTestBase):
     def test_profile_version_matches_the_upgrade_steps(self):
         setup = api.portal.get_tool("portal_setup")
         version = setup.getVersionForProfile("plone.typesense:default")
-        self.assertEqual("3", version)
+        self.assertEqual("4", version)
 
     def test_an_upgrade_step_leads_to_the_current_version(self):
         """A version bump without a step strands every existing site."""
@@ -185,7 +185,7 @@ class TestUpgradeSteps(RegistrationTestBase):
     def test_installed_profile_is_up_to_date(self):
         setup = api.portal.get_tool("portal_setup")
         self.assertEqual(
-            "3", setup.getLastVersionForProfile("plone.typesense:default")[0]
+            "4", setup.getLastVersionForProfile("plone.typesense:default")[0]
         )
 
 

@@ -142,6 +142,9 @@ class BaseIndex:
     #: False for the full text indexes, which search instead of filter.
     filter_query = True
 
+    #: Whether Typesense counts the values, for a list of all tags or portal types.
+    has_facet = False
+
     def __init__(self, catalog, index):
         self.catalog = catalog
         self.index = index
@@ -158,10 +161,10 @@ class BaseIndex:
 
         The readable value is only stored: the filters use the exact keys.
         """
-        name = self.index.id
+        exact = {"name": EXACT_PREFIX + self.index.id, "type": "int64[]", "optional": True}
         return [
             {"name": self.field, "type": "auto", "index": False, "optional": True},
-            {"name": EXACT_PREFIX + name, "type": "int64[]", "optional": True},
+            {**exact, "facet": True} if self.has_facet else exact,
         ]
 
     def get_value(self, obj):
@@ -295,12 +298,16 @@ def _range(field, kind, values):
 
 
 class TKeywordIndex(BaseIndex):
+    has_facet = True
+
     def get_value(self, obj):
         attributes = self.index.getIndexSourceNames()
         return sorted(self.index._get_object_keywords(obj, attributes[0]), key=str) or None
 
 
 class TFieldIndex(BaseIndex):
+    has_facet = True
+
     def get_schema(self):
         name = SORT_PREFIX + self.index.id
         return [

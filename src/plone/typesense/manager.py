@@ -18,6 +18,8 @@ from plone.typesense import log
 from plone.typesense import utils
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.global_utilities.typesense import TypesenseError
+from plone.typesense.indexes import exact_key
+from plone.typesense.indexes import EXACT_PREFIX
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import Unsupported
 from plone.typesense.query import as_list
@@ -31,9 +33,21 @@ import json
 #: Typesense rejects more searches than this in one request.
 MAX_SEARCHES = 50
 
+#: More than any index has, the default is 10.
+MAX_FACET_VALUES = 1_000_000
+
 #: Without these Typesense only looks at a few of the words that start with ``univ``.
 #: ``exhaustive_search`` is no alternative, it also returns documents with only one of the words.
 SEARCH_DEFAULTS = {"max_candidates": 1_000_000, "max_filter_by_candidates": 1_000_000}
+
+
+#: The values of the keys seen so far.  A key depends on nothing but its value.
+_VALUES = {}
+
+
+def _values_of(document, field):
+    value = document.get(field)
+    return value if isinstance(value, list) else [] if value is None else [value]
 
 
 @implementer(interfaces.ITypesenseManager)
@@ -286,11 +300,43 @@ class TypesenseManager:
         documents = self._with_records(self._export(condition, ["path", field]))
         return {record: document[field] for record, document in documents}
 
-    def count_values(self, name: str) -> Counter:
+    def count_values(self, name: str) -> dict:
         """Return how many documents have each value of an index."""
-        field = get_index(self.catalog, name).field
+        index = get_index(self.catalog, name)
+        if index.has_facet:
+            counts = self._count_keys(name)
+            unknown = counts.keys() - _VALUES.keys()
+            if len(unknown) <= MAX_SEARCHES:
+                self._look_up_values(index, unknown)
+                return {_VALUES[key]: count for key, count in counts.items() if key in _VALUES}
         counts = Counter()
-        for _record, document in self._with_records(self._export("", ["path", field])):
-            value = document.get(field)
-            counts.update(value if isinstance(value, list) else [] if value is None else [value])
-        return counts
+        for _record, document in self._with_records(self._export("", ["path", index.field])):
+            counts.update(_values_of(document, index.field))
+        _VALUES.update({exact_key(value): value for value in counts})
+        return dict(counts)
+
+    def _count_keys(self, name: str) -> dict:
+        response = self._run([
+            {
+                "q": "*",
+                "query_by": "Title",
+                "limit": 0,
+                "facet_by": EXACT_PREFIX + name,
+                "facet_strategy": "exhaustive",
+                "max_facet_values": MAX_FACET_VALUES,
+            }
+        ])[0]
+        entries = response["facet_counts"][0]["counts"]
+        return {int(entry["value"]): entry["count"] for entry in entries}
+
+    def _look_up_values(self, index, keys: Iterable[int]) -> None:
+        """Remember the values of these keys."""
+        if not keys:
+            return
+        search = {"q": "*", "query_by": "Title", "limit": 1, "include_fields": index.field}
+        exact = EXACT_PREFIX + index.index.id
+        searches = [{**search, "filter_by": f"{exact}:={key}"} for key in keys]
+        for response in self._run(searches):
+            for hit in response["hits"]:
+                for value in _values_of(hit["document"], index.field):
+                    _VALUES[exact_key(value)] = value

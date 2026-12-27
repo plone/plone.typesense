@@ -25,6 +25,7 @@ import re
 import socket
 import threading
 import unicodedata
+from collections import Counter
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -472,9 +473,22 @@ class FakeTypesenseServer:
                 "out_of": len(store),
                 "page": page,
                 "hits": [{"document": doc, "highlights": []} for doc in window],
+                "facet_counts": self._count_facets(docs, params),
             },
             False,
         )
+
+    @staticmethod
+    def _count_facets(docs, params):
+        facets = []
+        for name in filter(None, (params.get("facet_by") or [""])[0].split(",")):
+            counts = Counter()
+            for doc in docs:
+                value = doc.get(name, [])
+                counts.update(value if isinstance(value, list) else [value])
+            entries = [{"value": str(v), "count": count} for v, count in counts.most_common()]
+            facets.append({"field_name": name, "counts": entries})
+        return facets
 
     @staticmethod
     def _sort(docs, sort_by):

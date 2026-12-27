@@ -58,7 +58,7 @@
 
   <genericsetup:upgradeStep
       source="*"
-      destination="3"
+      destination="4"
       title="Reload the whole plone.typesense profile"
       description="Use this to recover an installation with stale profile data."
       handler=".upgrades.reload_profile"
@@ -108,5 +108,6 @@
       factory=".queueprocessor.IndexProcessor"
       name="typesense"
       />
+  <include package=".upgrades" />
 
 </configure>

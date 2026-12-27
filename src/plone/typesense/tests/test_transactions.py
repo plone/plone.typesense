@@ -178,6 +178,8 @@ class TestSynchronize(TransactionTestCase):
             self.page.reindexObject()
             self.flush()
         self.assertEqual([], self.ids(Title="croissant"))
+        page = self.portal.restrictedTraverse("@@typesense-sync")
+        self.assertIn(f"{page.unsent} documents changed while", " ".join(page().split()))
         self.assertEqual(1, maintenance.synchronize()["outdated"])
         self.assertEqual(["bagel"], self.ids(Title="croissant"))
         self.assertEqual({}, get_unsent(self.catalog))

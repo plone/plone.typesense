@@ -12,8 +12,8 @@ from plone.typesense.replacement import restore_indexes
 from plone.typesense.views.base import MaintenanceView
 
 
-#: Every page needs these many times, and a request takes longer than a lookup in the catalog.
-FAST_IN_THE_CATALOG = ("UID", "path", "allowedRolesAndUsers", "effectiveRange")
+#: Plone updates permissions with a search by path, and must hide content without Typesense, too.
+STAYS_IN_THE_CATALOG = ("UID", "path", "allowedRolesAndUsers", "effectiveRange")
 
 
 class TypesenseIndexes(MaintenanceView):
@@ -26,6 +26,7 @@ class TypesenseIndexes(MaintenanceView):
         return self._guarded(lambda: self._replace(names))
 
     def _replace(self, names):
+        names = [name for name in names if name not in STAYS_IN_THE_CATALOG]
         try:
             return {"replaced": replace_indexes(names)}
         except MissingDocuments as error:
@@ -43,7 +44,8 @@ class TypesenseIndexes(MaintenanceView):
                 "name": name,
                 "type": catalog._catalog.getIndex(name).meta_type,
                 "is_replaced": name in replaced,
-                "is_replaceable": is_replaceable(catalog, name),
+                "is_selectable": name in replaced
+                or (name not in STAYS_IN_THE_CATALOG and is_replaceable(catalog, name)),
                 "advice": self._advice(name),
             }
             for name in sorted(catalog.indexes(), key=lambda n: (n not in PLONE_TEXT_INDEXES, n))
@@ -53,6 +55,6 @@ class TypesenseIndexes(MaintenanceView):
     def _advice(name):
         if name in PLONE_TEXT_INDEXES:
             return _("Recommended: saves the most space and makes saving faster.")
-        if name in FAST_IN_THE_CATALOG:
-            return _("Not recommended: every page needs it, and the catalog is faster.")
+        if name in STAYS_IN_THE_CATALOG:
+            return _("Stays in the catalog: Plone needs it to protect content at any time.")
         return ""

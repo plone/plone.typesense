@@ -7,11 +7,19 @@ Typesense search engine integration for Plone
 Features
 --------
 
-- Indexing of all or partial content of the Plone site in Typesense.
-- In the typesense control panel, we can define the Typesense schema for all indexes inside our Typesense collection.
-- If an index is removed from portal_catalog, we use that index from typesense.
-- You can also list an index as Typesense only index, but then Plone will still have the standard index in portal_catalog, but it should not b e used by queries.
-- You can still keep some indexes inside Plone's portal_catalog and they will be used directly from there by internal queries. Typesense will index the data for those indexes too and you can also query it directly via Typesense API.
+- Indexes all content of a Plone site in Typesense, with permissions, and keeps it up to date with
+  every change of `portal_catalog`.
+- Takes over indexes of `portal_catalog`: their data only exists in Typesense then. We recommend
+  this for `SearchableText`, `Title` and `Description`, which makes the database smaller and saving
+  faster. See [docs/replacing-indexes.md](docs/replacing-indexes.md).
+- Returns the same results as `portal_catalog`. The search page, collections, `plone.api`,
+  `plone.restapi` and add-ons keep working without a change.
+- The best matches come first, with the text around the found words if you like.
+- Every other index stays in `portal_catalog` and keeps answering its queries. Typesense has its
+  values as well, for queries that combine both and for clients that ask Typesense directly.
+- The schema of the collection follows the indexes of the catalog. The control panel can add
+  options such as facets.
+- Remembers changes that were saved while Typesense was down, and sends them later.
 
 Goals
 -----
@@ -64,19 +72,26 @@ See [docs/blob-indexing.md](docs/blob-indexing.md) for the full matrix.
 Usage
 -----
 
-http://localhost/Plone/@@typesense_controlpanel-controlpanel
-http://localhost/Plone/@@typesense-reindex-collection
-http://localhost/Plone/@@typesense-sync
-http://localhost/Plone/@@typesense-convert
-http://localhost/Plone/@@typesense-scoped-search-key
+1. Enter the connection in the control panel, switch Typesense on and save. This creates the
+   collection and fills it.
+2. Follow the button "choose indexes" and move `SearchableText`, `Title` and `Description`.
 
+| Page | Purpose |
+| --- | --- |
+| `@@typesense_controlpanel-controlpanel` | Connection, schema and search settings |
+| `@@typesense-indexes` | Move indexes to Typesense, or back to the catalog |
+| `@@typesense-sync` | Find missing, outdated and superfluous documents and repair them |
+| `@@typesense-reindex-collection`, `@@typesense-convert` | Build the collection again |
+| `@@typesense-scoped-search-key` | A key for a browser that searches Typesense directly |
 
+Uninstalling the add-on, or switching Typesense off in the control panel, fills the indexes of the
+catalog again first.
 
 
 Authors
 -------
 
-Maik Derstappen - MrTango - md@derico.de
+Maik Derstappen, [derico.de](https://derico.de), <md@derico.de>
 
 
 Contributors
@@ -90,8 +105,8 @@ Put your name here, you deserve it!
 Contribute
 ----------
 
-- Issue Tracker: https://github.com/collective/plone.typesense/issues
-- Source Code: https://github.com/collective/plone.typesense
+- Issue Tracker: https://github.com/plone/plone.typesense/issues
+- Source Code: https://github.com/plone/plone.typesense
 
 
 Support

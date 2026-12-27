@@ -104,6 +104,13 @@ class TestIndexesView(ControlPanelBase):
         self.assertEqual({"restored": ["Title"]}, self.post("typesense-indexes").results)
         self.assertEqual({"Subject"}, replaced_indexes(self.catalog))
 
+    def test_the_permissions_stay_in_the_catalog(self):
+        names = ["UID", "path", "allowedRolesAndUsers", "effectiveRange"]
+        self.request.form.update(names=names, replace="1")
+        self.assertEqual({"replaced": []}, self.post("typesense-indexes").results)
+        self.assertEqual(set(), replaced_indexes(self.catalog))
+        self.assertFalse(any(self.indexes()[name]["is_selectable"] for name in names))
+
     def test_missing_documents_are_reported(self):
         self.server.documents[self.server.resolve("content")].clear()
         self.request.form.update(names=["Title"], replace="1")

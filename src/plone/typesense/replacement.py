@@ -54,6 +54,9 @@ def is_replaceable(catalog, name):
 def replace_indexes(names):
     """Drop the data of indexes in portal_catalog, Typesense answers their queries from now on.
 
+    ``path``, ``UID``, ``allowedRolesAndUsers`` and ``effectiveRange`` are possible, but only for
+    experiments: Plone cannot update permissions then while Typesense is down.
+
     Raises ``ValueError`` and changes nothing if Typesense cannot do that yet.
     """
     catalog = api.portal.get_tool("portal_catalog")

@@ -2,6 +2,30 @@
 
 ## 1.0.0a1 (unreleased)
 
+- Return the same results as `portal_catalog`. Before, a search could miss content, find too much
+  or ignore a criterion: tokenized filters let the user `jdoe` see what only `j.doe` may see, and
+  comments, content without a date and dates in lists were not indexed at all.
+- Typesense can take over indexes of `portal_catalog`. A stand-in without data keeps the name, so
+  Plone, `plone.api` and `plone.restapi` still find the index. Choose the indexes on the new page
+  `@@typesense-indexes`. Deleting indexes from the catalog is not needed any more, the upgrade
+  step brings them back as stand-ins.
+- Profile version 4 — run the upgrade step. It builds a new collection, because the filters need
+  fields that existing documents do not have.
+- Follow transactions: a search finds the changes of its own transaction, and an aborted
+  transaction or savepoint leaves no traces in Typesense.
+- Changes are sent before the commit instead of during it, when ZODB can hold its lock. Changes
+  that Typesense did not get are remembered and sent with one of the next changes.
+- Do without Typesense for ten seconds after it did not answer, instead of waiting for it in every
+  search of a page.
+- A rebuild fills a new collection beside the old one, and replaces it only if nothing failed.
+- `@@typesense-sync` also finds outdated documents.
+- Changes that do not use the indexing queue reach Typesense, such as a reindex of single indexes
+  in the ZMI.
+- Saving a changed collection name or schema rebuilds the collection. Before, it left an empty one.
+  The button "clear and rebuild" works.
+- `@@typesense-search` only shows what the user may see.
+- Ask for all criteria of a query in one request, and count the values of an index in memory.
+- Add a German translation.
 - Indexing no longer shares its batch size with searching. The new
   `index_batch_size` control panel setting (default 100) decides how many
   documents go into one bulk import request; `bulk_size` now only decides how

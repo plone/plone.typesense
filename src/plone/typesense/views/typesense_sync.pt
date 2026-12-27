@@ -50,6 +50,14 @@
       </div>
     </tal:results>
 
+    <p class="alert alert-warning"
+       tal:condition="view/unsent"
+       i18n:translate="">
+      <span tal:replace="view/unsent" i18n:name="count">3</span> documents changed while Typesense
+      did not answer. Searches leave them out until they are sent, which happens now or with one of
+      the next changes.
+    </p>
+
     <form method="POST"
           tal:attributes="action string:${context/absolute_url}/@@typesense-sync">
       <input type="hidden"

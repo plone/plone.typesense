@@ -61,7 +61,7 @@
               <input type="checkbox"
                      class="form-check-input"
                      name="names:list"
-                     tal:condition="index/is_replaceable"
+                     tal:condition="index/is_selectable"
                      tal:attributes="value index/name;
                                      id string:index-${index/name}" />
             </td>

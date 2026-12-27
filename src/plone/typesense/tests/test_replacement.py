@@ -213,6 +213,10 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         api.portal.set_registry_record(f"{PREFIX}.port", port)
         self.flush()
         self.assertGreaterEqual(len(get_unsent(self.catalog)), 3)
+        # Nobody finds outdated documents until then.
+        sorted_by_catalog = {"sort_on": "getObjPositionInParent"}
+        for options in ({}, sorted_by_catalog):
+            self.assertEqual([], self.ids(Title="bagel", **options))
         self.create("roll", "Roll")
         self.flush()
         self.assertEqual({}, get_unsent(self.catalog))

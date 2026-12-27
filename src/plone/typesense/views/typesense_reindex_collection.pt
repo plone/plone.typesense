@@ -41,9 +41,8 @@
     </tal:results>
 
     <p i18n:translate="">
-      Sends every catalogued object to Typesense again. Existing documents are
-      replaced; documents for content that no longer exists are left alone —
-      use Synchronize or Convert to remove those.
+      Sends every catalogued object to a new collection. Searches use the old
+      one until all documents are there.
     </p>
 
     <form method="POST"

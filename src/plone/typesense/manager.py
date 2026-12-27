@@ -3,6 +3,7 @@ from collections import Counter
 from collections.abc import Iterable
 from collections.abc import Iterator
 from DateTime import DateTime
+from itertools import chain
 from plone import api
 from Products.CMFCore.indexing import processQueue
 from Products.CMFPlone.CatalogTool import CatalogTool
@@ -16,6 +17,7 @@ from ZTUtils.Lazy import LazyMap
 from plone.typesense import interfaces
 from plone.typesense import log
 from plone.typesense import utils
+from plone.typesense.filters import TypesenseFilterBuilder
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.global_utilities.typesense import TypesenseError
 from plone.typesense.global_utilities.typesense import TypesenseUnavailable
@@ -24,6 +26,7 @@ from plone.typesense.indexes import EXACT_PREFIX
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import Unsupported
 from plone.typesense.query import as_list
+from plone.typesense.queueprocessor import get_unsent
 from plone.typesense.result import BrainFactory
 from plone.typesense.result import MAX_PAGE_SIZE
 from plone.typesense.result import TypesenseResult
@@ -183,6 +186,11 @@ class TypesenseManager:
         """Return the responses with ``size`` hits from each of these positions on."""
         params = {**self._get_highlight_params(), **query, "limit": size}
         params["include_fields"] = "id,path"
+        unsent = get_unsent(self.catalog)
+        if unsent:
+            # These documents may show what has been retracted in the meantime.
+            hidden = TypesenseFilterBuilder().not_equals("id", list(unsent)).build()
+            params["filter_by"] = " && ".join(filter(None, [params.get("filter_by"), hidden]))
         if sort:
             params["sort_by"] = sort
         searches = [{**params, "offset": start} for start in starts]
@@ -290,11 +298,12 @@ class TypesenseManager:
                 yield from (hit["document"] for hit in page["hits"])
 
     def _with_records(self, documents: Iterable[dict]) -> Iterator[tuple]:
-        """Yield the documents that portal_catalog knows, together with their record id."""
+        """Yield the up-to-date documents of portal_catalog, together with their record id."""
         records = self.catalog._catalog.uids
+        outdated = set(chain.from_iterable(get_unsent(self.catalog).values()))
         for document in documents:
             record = records.get(document.get("path"))
-            if record is not None:
+            if record is not None and document["path"] not in outdated:
                 yield record, document
 
     def find_records(self, name: str, value) -> list:

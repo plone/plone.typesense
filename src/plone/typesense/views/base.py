@@ -8,6 +8,7 @@ has to carry a CSRF token.
 from AccessControl import Unauthorized
 from Products.Five.browser import BrowserView
 
+from plone.typesense import _
 from plone.typesense import log
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from zope.component import getUtility
@@ -46,7 +47,7 @@ class MaintenanceView(BrowserView):
     def _guarded(self, operation):
         """Run ``operation``, turning a failure into a message on the page."""
         if not self.enabled:
-            self.error = (
+            self.error = _(
                 "The Typesense integration is disabled. Enable it in the "
                 "Typesense control panel first."
             )

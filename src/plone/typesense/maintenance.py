@@ -19,6 +19,7 @@ import transaction
 
 from plone.typesense import log
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense.global_utilities.typesense import TypesenseError
 from plone.typesense.queueprocessor import document_id
 from plone.typesense.queueprocessor import IndexProcessor
 
@@ -98,7 +99,7 @@ def release_memory():
         connection.cacheGC()
 
 
-def index_documents(documents, connector=None):
+def index_documents(documents, connector=None, collection=None):
     """Index pairs of a document id and a path in batches, return how many succeeded."""
     connector = connector or get_connector()
     processor = IndexProcessor()
@@ -116,7 +117,7 @@ def index_documents(documents, connector=None):
             if data:
                 batch.append({**data, "id": uid})
         try:
-            indexed += len(batch) - len(connector.index(batch))
+            indexed += len(batch) - len(connector.index(batch, collection))
         except Exception:  # NOQA W0703 - nor must one bad batch
             log.exception("Could not index a batch of %d documents.", len(batch))
         transaction.savepoint(optimistic=True)
@@ -127,20 +128,22 @@ def index_documents(documents, connector=None):
 def reindex_site(connector=None, clear=False):
     """Send every catalogued object to Typesense.
 
-    :param clear: drop and recreate the collection first, so documents for
-        content that no longer exists cannot survive.
+    :param clear: fill a new collection and use it instead of the old one, so documents for
+        content that no longer exists cannot survive.  Searches use the old one until then.
     :returns: a result dict for the views and services to render.
     """
     connector = connector or get_connector()
-    if clear:
-        log.info("Clearing the Typesense collection before a full reindex.")
-        connector.clear()
+    collection = connector.create_collection() if clear else None
     # The brains are a lazy catalog result: len() is the size of the result
     # set, not the cost of reading it, so the count is free and the ids are
     # still streamed batch by batch.
     brains = all_brains()
     total = len(brains)
-    indexed = index_documents(catalog_documents(brains), connector=connector)
+    indexed = index_documents(catalog_documents(brains), connector, collection)
+    if collection:
+        if total and not indexed:
+            raise TypesenseError("Typesense accepted no document, the old collection stays in use.")
+        connector.use_collection(collection)
     log.info(
         "Reindexed %d of %d catalogued objects into '%s'.",
         indexed,

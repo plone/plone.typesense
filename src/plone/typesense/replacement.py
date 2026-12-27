@@ -20,6 +20,14 @@ from plone.typesense.utils import REGISTRY_PREFIX
 PLONE_TEXT_INDEXES = ("Title", "Description", "SearchableText")
 
 
+class MissingDocuments(ValueError):
+    """Typesense does not have all documents of portal_catalog."""
+
+    def __init__(self, count):
+        super().__init__(f"Typesense lacks {count} documents, rebuild the collection first")
+        self.count = count
+
+
 class _TextIndexSettings:
     index_type = "Okapi BM25 Rank"
     lexicon_id = "plone_lexicon"
@@ -56,7 +64,7 @@ def replace_indexes(names):
         raise ValueError(f"Typesense cannot replace these indexes: {', '.join(impossible)}")
     missing = dict(maintenance.catalog_documents()).keys() - maintenance.typesense_uids()
     if missing:
-        raise ValueError(f"Typesense lacks {len(missing)} documents, rebuild the collection first")
+        raise MissingDocuments(len(missing))
     for name in names:
         _set_index(catalog, TypesenseIndex(catalog._catalog.getIndex(name)))
     _clear_unused_lexicons(catalog)

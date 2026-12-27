@@ -146,6 +146,35 @@ class TestConvertView(MaintenanceBase):
             "Convert left a document behind that the catalog does not have.",
         )
 
+    def test_searches_use_the_old_collection_until_the_new_one_is_filled(self):
+        self.make_content(count=2)
+        old = self.server.resolve("content")
+        used = []
+
+        def index_documents(*args):
+            used.append(self.server.resolve("content"))
+            return original(*args)
+
+        original = maintenance.index_documents
+        with mock.patch.object(maintenance, "index_documents", index_documents):
+            self.post("typesense-convert")
+
+        self.assertEqual([old], used)
+        self.assertNotEqual(old, self.server.resolve("content"))
+        self.assertEqual([self.server.resolve("content")], list(self.server.documents))
+
+    def test_a_failed_rebuild_keeps_the_old_collection(self):
+        self.make_content(count=2)
+        old = self.server.resolve("content")
+        with mock.patch.object(self.connector, "index", side_effect=RuntimeError):
+            view = self.post("typesense-convert")
+        self.assertIn("the old collection stays in use", view.error)
+        self.assertEqual(old, self.server.resolve("content"))
+        self.assertTrue(self.server.documents[old])
+
+        self.post("typesense-convert")
+        self.assertEqual([self.server.resolve("content")], list(self.server.documents))
+
     def test_convert_refills_the_collection(self):
         self.make_content(count=2)
         view = self.post("typesense-convert")

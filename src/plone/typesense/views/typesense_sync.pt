@@ -33,17 +33,15 @@
             <td tal:content="results/typesense_count">0</td>
           </tr>
           <tr>
-            <th i18n:translate="">Missing (indexed)</th>
+            <th i18n:translate="">Missing / indexed</th>
             <td>
-              <span tal:content="results/missing">0</span>
-              (<span tal:content="results/indexed">0</span> indexed)
+              <span tal:content="results/missing">0</span> / <span tal:content="results/indexed">0</span>
             </td>
           </tr>
           <tr>
-            <th i18n:translate="">Orphans (deleted)</th>
+            <th i18n:translate="">Orphans / deleted</th>
             <td>
-              <span tal:content="results/orphans">0</span>
-              (<span tal:content="results/deleted">0</span> deleted)
+              <span tal:content="results/orphans">0</span> / <span tal:content="results/deleted">0</span>
             </td>
           </tr>
         </table>

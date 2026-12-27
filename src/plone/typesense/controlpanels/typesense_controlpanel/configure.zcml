@@ -8,14 +8,14 @@
   <browser:page
     name="typesense_controlpanel-controlpanel"
     for="Products.CMFPlone.interfaces.IPloneSiteRoot"
-    class=".controlpanel.TypesenseControlpanelView"
+    class=".form.TypesenseControlpanelView"
     layer="plone.typesense.interfaces.IPloneTypesenseLayer"
     permission="cmf.ManagePortal"
     />
 
   <include package="plone.restapi"  />
   <adapter
-    factory=".controlpanel.TypesenseControlpanelConfigletPanel"
+    factory=".form.TypesenseControlpanelConfigletPanel"
     name="typesense_controlpanel" />
 
 

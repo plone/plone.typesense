@@ -39,9 +39,8 @@
     <div class="portalMessage warningMessage">
       <strong i18n:translate="">Warning</strong>
       <span i18n:translate="">
-        This will clear the existing Typesense collection and rebuild it
-        from the Plone catalog. This operation may take a long time for
-        large sites.
+        This builds a new Typesense collection from the Plone catalog, which then replaces the existing
+        one. Searches use the existing one until then. It may take a long time for large sites.
       </span>
     </div>
 

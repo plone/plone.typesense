@@ -15,6 +15,10 @@ from zope.interface import Interface, implementer
 DEFAULT_TIMEOUT_SECONDS = 10
 
 
+#: Typesense rejects a URL with more than 4000 characters.
+MAX_IDS_IN_URL = 50
+
+
 class TypesenseError(Exception):
     def __init__(self, reason, exit_status=1):
         self.reason = reason
@@ -251,9 +255,9 @@ class TypesenseConnector:
         self._log_rejected((uid, result) for uid, result in failures if uid not in missing)
         return missing
 
-    def index(self, objects) -> list:
+    def index(self, objects, collection=None) -> list:
         """Add the documents or replace them, and return the ids that were rejected."""
-        failures = self._import(objects, "upsert")
+        failures = self._import(objects, "upsert", collection)
         self._log_rejected(failures)
         return [uid for uid, _result in failures]
 
@@ -262,16 +266,18 @@ class TypesenseConnector:
         for uid, result in failures:
             log.error("Typesense rejected document %s: %s", uid, result.get("error", result))
 
-    def _import(self, objects, action) -> list:
+    def _import(self, objects, action, collection=None) -> list:
         """Send all documents in one request and return ``(id, result)`` of the failures."""
         if not objects:
             return []
-        self._ensure_collection()
+        if collection is None:
+            self._ensure_collection()
+            collection = self.collection_base_name
         ts = self.get_client()
         payload = "\n".join(json.dumps(obj) for obj in objects)
         log.debug("Bulk %s of %d documents.", action, len(objects))
         # The filters use the exact keys: a readable value of another type can be dropped.
-        results = ts.collections[self.collection_base_name].documents.import_(
+        results = ts.collections[collection].documents.import_(
             payload, {"action": action, "dirty_values": "coerce_or_drop"}
         )
         return [
@@ -302,46 +308,48 @@ class TypesenseConnector:
     def delete(self, uids) -> None:
         """Delete the documents with the given ids from the collection."""
         uids = [uid for uid in uids if uid]
-        if not uids:
-            return
-        ts = self.get_client()
-        log.debug(
-            "Delete uids: %s from collection '%s'.",
-            ", ".join(uids),
-            self.collection_base_name,
-        )
-        ts.collections[self.collection_base_name].documents.delete(
-            {"filter_by": TypesenseFilterBuilder().equals("id", uids).build()}
-        )
+        documents = self.get_client().collections[self.collection_base_name].documents
+        for start in range(0, len(uids), MAX_IDS_IN_URL):
+            batch = uids[start : start + MAX_IDS_IN_URL]
+            log.debug("Delete %s from collection '%s'.", batch, self.collection_base_name)
+            documents.delete({"filter_by": TypesenseFilterBuilder().equals("id", batch).build()})
 
     def clear(self) -> None:
-        """ """
-        ts = self.get_client()
-        collection_name = (
-            self._get_current_aliased_collection_name() or self.collection_base_name
-        )
-        log.info(f"Clear current_aliased_collection_name '{collection_name}'.")
-        try:
-            ts.collections[collection_name].delete()
-        except typesense.exceptions.ObjectNotFound:
-            log.info(f"Collection '{collection_name}' does not exist, skipping delete.")
-        self.init_collection()
+        """Drop all documents and start with an empty collection."""
+        self.use_collection(self.create_collection())
 
     def init_collection(self) -> None:
-        ts = self.get_client()
+        """Create the collection if it does not exist yet."""
         try:
-            ts.collections[self.collection_base_name].retrieve()
+            self.get_client().collections[self.collection_base_name].retrieve()
         except typesense.exceptions.ObjectNotFound:
-            # To allow rolling updates, we work with index aliases
-            aliased_index_name = self._get_next_aliased_collection_name()
-            mapping = MappingAdapter(api.portal.get_tool("portal_catalog"))
-            index_config = mapping.get_schema(aliased_index_name, self.get_ts_schema)
-            log.info(f"Create aliased_index_name '{aliased_index_name}'...")
-            ts.collections.create(index_config)
-            log.info(
-                f"Set collection alias '{self.collection_base_name}' >> aliased_index_name "
-                f"'{aliased_index_name}'."
-            )
-            ts.aliases.upsert(
-                self.collection_base_name, {"collection_name": aliased_index_name}
-            )
+            self.use_collection(self.create_collection())
+
+    def create_collection(self) -> str:
+        """Create an empty collection with the current schema that no search uses yet."""
+        collections = self.get_client().collections
+        name = self._get_next_aliased_collection_name(self._get_current_aliased_collection_name())
+        mapping = MappingAdapter(api.portal.get_tool("portal_catalog"))
+        schema = mapping.get_schema(name, self.get_ts_schema)
+        if self._drop_collection(name):
+            log.info("Dropped '%s', which an interrupted rebuild has left behind.", name)
+        collections.create(schema)
+        return name
+
+    def use_collection(self, name: str) -> None:
+        """Let all searches and changes use this collection, and drop the previous one."""
+        previous = self._get_current_aliased_collection_name()
+        if previous is None:
+            # An alias has no effect as long as a collection has the same name.
+            self._drop_collection(self.collection_base_name)
+        self.get_client().aliases.upsert(self.collection_base_name, {"collection_name": name})
+        log.info("'%s' uses the collection '%s' now.", self.collection_base_name, name)
+        if previous not in (None, name):
+            self._drop_collection(previous)
+
+    def _drop_collection(self, name: str) -> bool:
+        try:
+            self.get_client().collections[name].delete()
+        except typesense.exceptions.ObjectNotFound:
+            return False
+        return True

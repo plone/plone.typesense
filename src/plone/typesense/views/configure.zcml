@@ -39,6 +39,15 @@
     layer="plone.typesense.interfaces.IPloneTypesenseLayer"
     />
 
+  <browser:page
+    name="typesense-indexes"
+    for="Products.CMFPlone.interfaces.IPloneSiteRoot"
+    class=".typesense_indexes.TypesenseIndexes"
+    template="typesense_indexes.pt"
+    permission="cmf.ManagePortal"
+    layer="plone.typesense.interfaces.IPloneTypesenseLayer"
+    />
+
   <!--
     Read only: hands the current user a search-only key scoped to their own
     permissions, so a browser client can query Typesense directly.

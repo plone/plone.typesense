@@ -268,7 +268,9 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
             ):
                 result = service.reply()
 
-        mock_connector.clear.assert_called_once()
+        mock_connector.use_collection.assert_called_once_with(
+            mock_connector.create_collection.return_value
+        )
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["indexed_count"], 10)
 
@@ -278,7 +280,7 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
 
         mock_connector = mock.MagicMock()
         mock_connector.enabled = True
-        mock_connector.clear.side_effect = Exception("Typesense unavailable")
+        mock_connector.create_collection.side_effect = Exception("Typesense unavailable")
 
         service = TypesenseConvert(self.portal, self.request)
         with mock.patch(

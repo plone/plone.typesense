@@ -1,24 +1,29 @@
-import threading
+"""Collect what changes in portal_catalog and send it to Typesense."""
 
-import httpx
-import transaction
-from typesense import exceptions as typesense_exceptions
-
+from Acquisition import aq_base
+from BTrees.OOBTree import OOBTree
+from contextlib import contextmanager
+from itertools import islice
+from plone import api
 from plone.app.uuid.utils import uuidToObject
 from plone.indexer.interfaces import IIndexableObject
-from plone.uuid.interfaces import IUUID
-from zope.component import getUtility, queryMultiAdapter
-from zope.interface import implementer
-
-from plone import api
 from plone.typesense import log
+from plone.typesense.blob_extraction import get_searchable_blob_text
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import get_index
-from plone.typesense.interfaces import (
-    IndexingActions,
-    ITypesenseSearchIndexQueueProcessor,
-)
-from plone.typesense.blob_extraction import get_searchable_blob_text
+from plone.typesense.interfaces import IndexingActions
+from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.transactions import TransactionChanges
+from plone.uuid.interfaces import IUUID
+from Products.CMFCore.indexing import processQueue
+from weakref import WeakSet
+from ZODB.POSException import ConflictError
+from zope.component import getUtility
+from zope.component import queryMultiAdapter
+from zope.interface import implementer
+
+import threading
+import transaction
 
 
 #: Interfaces Plone generates per site for every Dexterity type. Their names
@@ -31,20 +36,33 @@ GENERATED_SCHEMA_PREFIX = "plone.dexterity.schema.generated."
 #: the same convention or the site root looks permanently out of sync.
 PORTAL_DOCUMENT_ID = "/"
 
-#: Errors raised when the Typesense backend is unreachable or rejects a
-#: request. These must never break the surrounding Plone transaction: the
-#: content has already been written to the ZODB, only the search index is
-#: (temporarily) out of sync, and it can be reconciled with a reindex.
-INDEXING_BACKEND_ERRORS = (
-    typesense_exceptions.TypesenseClientError,
-    httpx.HTTPError,
-    OSError,
-)
+#: portal_catalog keeps the ids and paths of documents here that could not be sent.
+UNSENT = "_typesense_unsent"
+
+#: How many of them one change sends along, so that saving stays fast.
+MAX_REPEATED = 50
+
+#: More changes than that are sent before the commit, because they take a lot of memory.
+MAX_QUEUED = 500
 
 
 def document_id(portal_type, uid, path):
     """Return the id of the Typesense document: comments have no UID, only a path."""
     return PORTAL_DOCUMENT_ID if portal_type == "Plone Site" else uid or path
+
+
+def get_unsent(catalog):
+    """Return the possible paths of the documents that could not be sent, by their ids."""
+    return getattr(aq_base(catalog), UNSENT, None) or {}
+
+
+def remember_unsent(catalog, actions):
+    unsent = getattr(aq_base(catalog), UNSENT, None)
+    if unsent is None:
+        unsent = OOBTree()
+        setattr(catalog, UNSENT, unsent)
+    for uuid, paths in actions.all_paths.items():
+        unsent[uuid] = tuple({*unsent.get(uuid, ()), *paths})
 
 
 def _trim_object_provides(values):
@@ -64,8 +82,11 @@ class IndexProcessor(threading.local):
     """
 
     _ts_connector = None
-    _actions: IndexingActions = None
-    rebuild: bool = False
+    _paused = False
+
+    def __init__(self):
+        #: Search results that have not loaded all of their pages yet.
+        self.open_results = WeakSet()
 
     @property
     def ts_connector(self):
@@ -76,36 +97,17 @@ class IndexProcessor(threading.local):
 
     @property
     def active(self):
-        """ Typesense active?"""
-        return self.ts_connector.enabled
+        """Whether changes have to be sent to Typesense."""
+        return not self._paused and self.ts_connector.enabled
 
-    @property
-    def ts_client(self):
-        return self.ts_connector.get_client()
-
-    def ts_index(self, objects):
-        """index objects in Typesense"""
-        log.debug("ts_index: %r", objects)
-        self.ts_connector.index(objects)
-
-    def ts_update(self, objects, paths):
-        """Update documents, and index those completely that Typesense does not have."""
-        log.debug("ts_update: %r", objects)
-        missing = self.ts_connector.update(objects)
-        if missing:
-            objects = {
-                uid: api.portal.get().unrestrictedTraverse(paths[uid], None) for uid in missing
-            }
-            self.ts_index([
-                {**self.get_data(uid, obj=obj), "id": uid}
-                for uid, obj in objects.items()
-                if obj is not None
-            ])
-
-    def ts_delete(self, uuids):
-        """delete documents from Typesense"""
-        log.debug("ts_delete: %r", uuids)
-        self.ts_connector.delete(uuids)
+    @contextmanager
+    def paused(self):
+        """Ignore changes of portal_catalog that do not come from changes of the content."""
+        before, self._paused = self._paused, True
+        try:
+            yield
+        finally:
+            self._paused = before
 
     @property
     def catalog(self):
@@ -183,21 +185,6 @@ class IndexProcessor(threading.local):
             return
         index_data["SearchableText"] = f"{existing} {text}".strip()
 
-    def _clean_up(self):
-        self._actions = None
-
-    @property
-    def actions(self) -> IndexingActions:
-        if not self._actions:
-            self._actions = IndexingActions(
-                index={},
-                reindex={},
-                unindex={},
-                uuid_path={},
-                all_paths={},
-            )
-        return self._actions
-
     def wrap_object(self, obj):
         wrapped_object = None
         if not IIndexableObject.providedBy(obj):
@@ -209,146 +196,149 @@ class IndexProcessor(threading.local):
             wrapped_object = obj
         return wrapped_object
 
-    @property
-    def rebuild(self):
-        if not self.active:
-            return
-        return False
-        # return IReindexActive.providedBy(getRequest())
-
     def _uuid_path(self, obj):
         path = "/".join(obj.getPhysicalPath())
-        uuid = document_id(obj.portal_type, IUUID(obj, None), path)
+        uuid = document_id(getattr(obj, "portal_type", None), IUUID(obj, None), path)
         return uuid, path
 
+    # -- collect the changes of a transaction
+
+    def get_changes(self):
+        """Return the changes of the current transaction, or None if there are none."""
+        try:
+            return transaction.get().data(self)
+        except KeyError:
+            return None
+
+    @property
+    def actions(self):
+        """The changes to send before the next search or the commit."""
+        changes = self.get_changes()
+        if changes is None:
+            changes = TransactionChanges()
+            current = transaction.get()
+            current.set_data(self, changes)
+            current.addAfterAbortHook(self._put_back, (changes,))
+        changes.register(self._before_commit)
+        return changes.actions
+
     def index(self, obj, attributes=None):
-        """queue an index operation for the given object and attributes"""
+        """Queue the values of the given indexes, or a complete document without them."""
         if not self.active:
             return
-        actions = self.actions
         uuid, path = self._uuid_path(obj)
+        attributes = set(attributes or ())
+        is_update = bool(attributes) and not attributes >= self.all_attributes
+        data = self.get_data(uuid, attributes if is_update else None, obj)
+        if is_update and not data:
+            return
+        actions = self.actions
         actions.remember_path(uuid, path)
-        if self.rebuild:
-            # During rebuild we index everything
-            attributes = self.all_attributes
-            is_reindex = False
-        else:
-            attributes = set(attributes) if attributes else set()
-            is_reindex = bool(attributes) and not attributes >= self.all_attributes
-        attributes = attributes if is_reindex else None
-        data = self.get_data(uuid, attributes, obj)
         # Something queued for removal and then indexed again is staying.
         actions.unindex.pop(uuid, None)
-        if is_reindex and uuid in actions.index:
-            # Reindexing something that was not processed yet
-            actions.index[uuid].update(data)
-            return
-        if is_reindex:
-            # Partial reindexes accumulate: a single workflow transition
-            # queues one per index (review_state, allowedRolesAndUsers, ...)
-            # and each carries only its own value, so replacing here would
-            # drop every attribute but the last.
-            actions.reindex.setdefault(uuid, {}).update(data)
-            return
-        # A full index supersedes any pending partial reindex.
-        actions.reindex.pop(uuid, None)
-        actions.index[uuid] = data
+        if is_update and uuid not in actions.index:
+            # One workflow transition updates several indexes one after the other.
+            actions.reindex[uuid] = {**actions.reindex.get(uuid, {}), **data}
+        else:
+            actions.reindex.pop(uuid, None)
+            actions.index[uuid] = {**actions.index[uuid], **data} if is_update else data
+        if len(actions) >= MAX_QUEUED:
+            self.send_changes()
 
-    def reindex(self, obj, attributes=None, update_metadata=False):
-        """queue a reindex operation for the given object and attributes"""
-        if not self.active:
-            return
-        log.debug("reindex: %s: %r", obj.id, attributes)
-        self.index(obj, attributes)
-
-    def unindex(self, obj):
-        """queue an unindex operation for the given object"""
+    def unindex(self, uuid, path):
+        """Queue the removal of a document."""
         if not self.active:
             return
         actions = self.actions
-        uuid, path = self._uuid_path(obj)
         actions.remember_path(uuid, path)
-        # Anything queued for (re)indexing is moot once the object is gone.
         actions.index.pop(uuid, None)
         actions.reindex.pop(uuid, None)
         actions.unindex[uuid] = path
-        log.debug("unindex: %s (%s)", uuid, path)
 
-    def begin(self):
-        """called before processing of the queue is started"""
-        log.debug("begin()")
+    # -- send them
 
-    def commit(self, wait=None):
-        """called after processing of the queue has ended"""
-        log.debug("commit()")
-        self.commit_ts()
+    def _before_commit(self):
+        self.get_changes().hooked = False
+        # Items can still be waiting in the queue of portal_catalog.
+        processQueue()
+        self.send_changes()
 
-    def commit_ts(self, wait=None):
-        """Send the collected changes, a failure must not keep the content from being saved."""
-        actions, self._actions = self._actions, None
-        if not actions or not self.active:
-            return
-        data = {}
-        for action, uuid, payload in actions.all():
-            data.setdefault(action, []).append(
-                uuid if action == "delete" else {**payload, "id": uuid}
-            )
-        log.debug("commit_ts actions: %r", sorted(data))
-        try:
-            if "index" in data:
-                self.ts_index(data["index"])
-            if "update" in data:
-                self.ts_update(data["update"], actions.uuid_path)
-            if "delete" in data:
-                self.ts_delete(data["delete"])
-        except INDEXING_BACKEND_ERRORS as exc:
-            log.error(
-                "Typesense indexing failed; the content was saved but is not up to date in the "
-                "search index, rebuild the collection. Reason: %r",
-                exc,
-            )
+    def send_changes(self):
+        """Send everything that has changed in this transaction so far.
 
-    def send_before_search(self):
-        """Send the changes of a transaction that may still be aborted.
-
-        ZCatalog finds content in the transaction that creates it.  Typesense knows no
-        transactions, so its documents have to be put back after an abort.
+        A failure must not keep the content from being saved.  portal_catalog remembers the
+        documents then, and they are sent with one of the next changes.
         """
-        if not self._actions:
+        changes = self.get_changes()
+        if changes is None or not (changes.actions or changes.outdated) or not self.active:
             return
-        current = transaction.get()
+        with self.paused():
+            for result in list(self.open_results):
+                result.load_all_pages()
+        self.open_results.clear()
+        actions, repeated = changes.take()
+        unsent = get_unsent(self.catalog)
+        repeated |= dict(islice(unsent.items(), MAX_REPEATED))
+        self._read_again(repeated, actions)
         try:
-            sent = current.data(self)
-        except KeyError:
-            sent = {}
-            current.set_data(self, sent)
-            current.addAfterAbortHook(self._put_back, (sent,))
-        for uuid, paths in self._actions.all_paths.items():
-            sent.setdefault(uuid, set()).update(paths)
-        self.commit_ts()
+            self._send(actions)
+        except ConflictError:
+            raise
+        except Exception:  # NOQA W0703
+            log.exception("Typesense did not get the changes, they are sent later.")
+            remember_unsent(self.catalog, actions)
+        else:
+            for uuid in actions.all_paths:
+                if uuid in unsent:
+                    del unsent[uuid]
 
-    def _put_back(self, sent):
-        try:
-            objects = {uuid: self._find_object(uuid, paths) for uuid, paths in sent.items()}
-            self.ts_index([
-                {**self.get_data(uuid, obj=obj), "id": uuid}
-                for uuid, obj in objects.items()
-                if obj is not None
-            ])
-            self.ts_delete([uuid for uuid, obj in objects.items() if obj is None])
-        except Exception:  # NOQA W0703 - the transaction is over, nobody handles this
-            log.exception("Typesense keeps documents of an aborted transaction: %r", sorted(sent))
+    def _read_again(self, documents, actions):
+        """Queue documents that Typesense may have wrong, given as their ids and paths."""
+        for uuid, paths in documents.items():
+            if uuid in actions.index or uuid in actions.unindex:
+                continue
+            actions.reindex.pop(uuid, None)
+            obj, path = self._find_object(uuid, paths)
+            actions.remember_path(uuid, path)
+            if obj is None:
+                actions.unindex[uuid] = path
+            else:
+                actions.index[uuid] = self.get_data(uuid, obj=obj)
+
+    def _send(self, actions):
+        connector = self.ts_connector
+        documents = [{**data, "id": uuid} for uuid, data in actions.index.items()]
+        updates = [{**data, "id": uuid} for uuid, data in actions.reindex.items()]
+        # An object that Typesense does not have yet needs all of its fields.
+        for uuid in connector.update(updates):
+            obj, _path = self._find_object(uuid, actions.all_paths[uuid])
+            if obj is not None:
+                documents.append({**self.get_data(uuid, obj=obj), "id": uuid})
+        connector.index(documents)
+        connector.delete(actions.unindex)
 
     def _find_object(self, uuid, paths):
-        """Return the object with this document id at one of the paths it had."""
+        """Return the object with this document id and its path, it can have moved."""
         for path in paths:
             obj = api.portal.get().unrestrictedTraverse(path, None)
             if obj is not None and self._uuid_path(obj) == (uuid, path):
-                return obj
-        return None
+                return obj, path
+        return None, next(iter(paths))
 
-    def abort(self):
-        """called if processing of the queue needs to be aborted"""
-        log.debug("abort()")
-        self._clean_up()
-
+    def _put_back(self, changes):
+        """Undo what Typesense has learned about an aborted transaction."""
+        if not changes.sent:
+            return
+        try:
+            # Another transaction can have changed the same content in the meantime.
+            connection = api.portal.get()._p_jar
+            if connection is not None:
+                connection.newTransaction(None)
+            actions = IndexingActions()
+            self._read_again(changes.sent, actions)
+            self._send(actions)
+        except Exception:  # NOQA W0703 - the transaction is over, nobody handles this
+            log.exception(
+                "Typesense keeps documents of an aborted transaction, run @@typesense-sync: %r",
+                sorted(changes.sent),
+            )

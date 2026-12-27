@@ -12,6 +12,7 @@ from plone.typesense.catalogindex import replaced_indexes
 from plone.typesense.catalogindex import TypesenseIndex
 from plone.typesense.indexes import get_index
 from plone.typesense.indexes import TGopipIndex
+from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.utils import get_ts_only_indexes
 from plone.typesense.utils import REGISTRY_PREFIX
 
@@ -82,10 +83,16 @@ def restore_indexes(names=None):
         return []
     for name in names:
         _set_index(catalog, catalog._catalog.indexes[name].replaced)
-    catalog.reindexIndex(tuple(names), None)
-    _set_ts_only_indexes(get_ts_only_indexes() - set(names))
+    fill_indexes(names)
     log.info("portal_catalog has the indexes %s again.", ", ".join(names))
     return names
+
+
+def fill_indexes(names):
+    """Fill empty indexes of portal_catalog, which answers their queries from now on."""
+    with getUtility(ITypesenseSearchIndexQueueProcessor, name="typesense").paused():
+        api.portal.get_tool("portal_catalog").reindexIndex(tuple(names), None)
+    _set_ts_only_indexes(get_ts_only_indexes() - set(names))
 
 
 def add_deleted_text_indexes():

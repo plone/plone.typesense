@@ -5,12 +5,16 @@ Typesense when it's active, falling back to the original Plone catalog when inac
 Also patches moveObjectsByDelta to reindex positions in Typesense when
 content is reordered.
 """
-from zope.component import queryUtility
-
+from Acquisition import aq_base
+from plone.indexer.interfaces import IIndexableObjectWrapper
 from plone.typesense import log
+from plone.typesense import maintenance
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.manager import TypesenseManager
 from plone.typesense.queueprocessor import document_id
+from Products.CMFCore.indexing import processQueue
+from ZODB.POSException import ConflictError
+from zope.component import queryUtility
 
 
 def safeSearchResults(self, REQUEST=None, **kw):
@@ -62,107 +66,70 @@ def unrestrictedSearchResults(self, REQUEST=None, **kw):
         return self._old_unrestrictedSearchResults(REQUEST, **kw)
 
 
-def uncatalog_object(self, uid, *args, **kwargs):
-    """Patched uncatalog_object that queues a Typesense delete.
+def _get_processor(catalog):
+    """Return what sends changes to Typesense, or None if this catalog is none of its business."""
+    processor = queryUtility(ITypesenseSearchIndexQueueProcessor, name="typesense")
+    if processor is None or catalog.getId() != "portal_catalog" or not processor.active:
+        return None
+    return processor
 
-    Extracts the UUID from the catalog brain BEFORE calling the original
-    method, since the object/brain may be gone afterwards.
 
-    @param self: CatalogTool instance
-    @param uid: Object path (not UUID)
+def catalog_object(self, object, uid=None, idxs=None, update_metadata=1, pghandler=None):
+    """Index in portal_catalog and queue the same for Typesense.
+
+    All changes of portal_catalog end up here, also those that do not use the queue of CMFCore,
+    such as ``reindexIndex`` and ``refreshCatalog``.
     """
-    uuid_to_delete = None
-    processor = None
+    self._old_catalog_object(object, uid, idxs, update_metadata, pghandler=pghandler)
     try:
-        processor = queryUtility(
-            ITypesenseSearchIndexQueueProcessor, name="typesense"
-        )
-        if processor and processor.active:
-            rid = self._catalog.uids.get(uid)
-            if rid is not None:
-                metadata = self._catalog.getMetadataForRID(rid)
-                uuid_to_delete = document_id(
-                    metadata.get("portal_type"), metadata.get("UID") or None, uid
-                )
-    except Exception:
-        log.debug("Could not extract UID for Typesense delete: %s", uid)
+        processor = _get_processor(self)
+        if processor is not None:
+            content = object._getWrappedObject() if IIndexableObjectWrapper.providedBy(object) else object
+            processor.index(content, idxs)
+    except ConflictError:
+        raise
+    except Exception:  # NOQA W0703 - the content has to be saved anyway
+        log.exception("Could not collect the values of %r for Typesense.", object)
 
-    # Call original uncatalog_object
+
+def uncatalog_object(self, uid, *args, **kwargs):
+    """Remove from portal_catalog and queue the removal of the document."""
+    processor = _get_processor(self)
+    record = self._catalog.uids.get(uid) if processor is not None else None
+    if record is None:
+        return self._old_uncatalog_object(uid, *args, **kwargs)
+    metadata = self._catalog.getMetadataForRID(record)
+    document = document_id(metadata.get("portal_type"), metadata.get("UID") or None, uid)
+    # The record can be a leftover of moved content, which has the same document as before.
+    records = getattr(aq_base(self._catalog.indexes.get("UID")), "_index", {})
+    is_leftover = records.get(document, record) != record
     result = self._old_uncatalog_object(uid, *args, **kwargs)
-
-    # Queue Typesense delete
-    if uuid_to_delete and processor:
-        try:
-            actions = processor.actions
-            actions.remember_path(uuid_to_delete, uid)
-            if uuid_to_delete in actions.index:
-                actions.index.pop(uuid_to_delete)
-            if uuid_to_delete in actions.reindex:
-                actions.reindex.pop(uuid_to_delete)
-            actions.unindex[uuid_to_delete] = {}
-            log.debug(f"Queued Typesense delete for {uid} (UUID={uuid_to_delete})")
-        except Exception:
-            log.warning("Could not queue Typesense delete for %s", uid)
-
+    if not is_leftover:
+        processor.unindex(document, uid)
     return result
 
 
-def manage_catalogRebuild(self, *args, **kwargs):
-    """Patched manage_catalogRebuild: clear Typesense and set IReindexActive.
-
-    Clears the Typesense collection before the catalog rebuild starts,
-    and sets the IReindexActive marker on the request so the IndexProcessor
-    knows to index all attributes for every object.
-    """
-    from zope.globalrequest import getRequest
-    from zope.interface import alsoProvides, noLongerProvides
-    from plone.typesense.interfaces import IReindexActive
-
-    processor = queryUtility(
-        ITypesenseSearchIndexQueueProcessor, name="typesense"
-    )
-    request = getRequest()
-
-    if processor and processor.active:
-        try:
-            processor.ts_connector.clear()
-            log.info("Cleared Typesense collection for catalog rebuild")
-        except Exception:
-            log.error(
-                "Failed to clear Typesense collection during rebuild",
-                exc_info=True,
-            )
-        if request is not None:
-            alsoProvides(request, IReindexActive)
-
+def clearFindAndRebuild(self):
+    """Fill portal_catalog again, and then a new collection that takes the place of the old one."""
+    processor = _get_processor(self)
+    if processor is None:
+        return self._old_clearFindAndRebuild()
+    with processor.paused():
+        result = self._old_clearFindAndRebuild()
+        processQueue()
     try:
-        result = self._old_manage_catalogRebuild(*args, **kwargs)
-    finally:
-        if request is not None and IReindexActive.providedBy(request):
-            noLongerProvides(request, IReindexActive)
-
+        maintenance.reindex_site()
+    except Exception:  # NOQA W0703 - the documents of the old collection are still right
+        log.exception("Typesense keeps the old collection.")
     return result
 
 
 def manage_catalogClear(self, *args, **kwargs):
-    """Patched manage_catalogClear: clear Typesense collection.
-
-    Clears the Typesense collection before the standard catalog clear.
-    """
-    processor = queryUtility(
-        ITypesenseSearchIndexQueueProcessor, name="typesense"
-    )
-
-    if processor and processor.active:
-        try:
-            processor.ts_connector.clear()
-            log.info("Cleared Typesense collection for catalog clear")
-        except Exception:
-            log.error(
-                "Failed to clear Typesense collection during catalog clear",
-                exc_info=True,
-            )
-
+    """Remove everything from portal_catalog and from Typesense."""
+    processor = _get_processor(self)
+    if processor is not None:
+        for document, path in maintenance.catalog_documents():
+            processor.unindex(document, path)
     return self._old_manage_catalogClear(*args, **kwargs)
 
 

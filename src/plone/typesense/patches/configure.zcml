@@ -33,6 +33,15 @@
       preserveOriginal="True"
   />
 
+  <!-- Every change of portal_catalog also goes to Typesense -->
+  <monkey:patch
+      original="catalog_object"
+      replacement=".catalog_object"
+      class="Products.CMFPlone.CatalogTool.CatalogTool"
+      description="Queue the document for Typesense"
+      preserveOriginal="True"
+  />
+
   <!-- Patch uncatalog_object() to queue Typesense deletes -->
   <monkey:patch
       original="uncatalog_object"
@@ -42,21 +51,21 @@
       preserveOriginal="True"
   />
 
-  <!-- Patch manage_catalogRebuild() to clear and rebuild Typesense -->
+  <!-- Patch clearFindAndRebuild() to rebuild the Typesense collection as well -->
   <monkey:patch
-      original="manage_catalogRebuild"
-      replacement=".manage_catalogRebuild"
+      original="clearFindAndRebuild"
+      replacement=".clearFindAndRebuild"
       class="Products.CMFPlone.CatalogTool.CatalogTool"
-      description="Clear Typesense and set IReindexActive during catalog rebuild"
+      description="Rebuild the Typesense collection with the catalog"
       preserveOriginal="True"
   />
 
-  <!-- Patch manage_catalogClear() to clear Typesense collection -->
+  <!-- Patch manage_catalogClear() to delete the Typesense documents -->
   <monkey:patch
       original="manage_catalogClear"
       replacement=".manage_catalogClear"
       class="Products.CMFPlone.CatalogTool.CatalogTool"
-      description="Clear Typesense collection when catalog is cleared"
+      description="Delete the Typesense documents when the catalog is cleared"
       preserveOriginal="True"
   />
 

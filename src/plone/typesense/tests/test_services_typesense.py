@@ -264,13 +264,11 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.maintenance.index_documents", return_value=10
-            ):
+                "plone.typesense.maintenance.rebuild", return_value={"indexed": 10}
+            ) as rebuild:
                 result = service.reply()
 
-        mock_connector.use_collection.assert_called_once_with(
-            mock_connector.create_collection.return_value
-        )
+        rebuild.assert_called_once_with(mock_connector)
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["indexed_count"], 10)
 
@@ -332,7 +330,7 @@ class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.maintenance.index_documents", return_value=5
+                "plone.typesense.maintenance.rebuild", return_value={"indexed": 5}
             ):
                 result = service.reply()
 

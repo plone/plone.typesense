@@ -5,6 +5,7 @@ import threading
 import typesense
 from plone import api
 from plone.typesense import _, log
+from plone.typesense.catalogindex import replaced_indexes
 from plone.typesense.filters import TypesenseFilterBuilder
 from plone.typesense.mapping import MappingAdapter
 from zope.interface import Interface, implementer
@@ -41,11 +42,13 @@ class TypesenseConnector:
 
     @property
     def enabled(self):
+        """Whether to use Typesense, which cannot be off while it has the only copy of an index."""
         try:
-            return api.portal.get_registry_record(
-                "plone.typesense.typesense_controlpanel.enabled"
+            return bool(
+                api.portal.get_registry_record("plone.typesense.typesense_controlpanel.enabled")
+                or replaced_indexes(api.portal.get_tool("portal_catalog"))
             )
-        except (api.exc.InvalidParameterError, Exception):
+        except Exception:  # NOQA W0703 - no site, or the add-on is not installed
             return False
 
     @property

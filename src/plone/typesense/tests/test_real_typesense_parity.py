@@ -123,7 +123,7 @@ class TestSameResultsAsTheCatalog(RealTypesenseBase):
         }
 
         api.portal.set_registry_record("plone.typesense.typesense_controlpanel.enabled", True)
-        maintenance.reindex_site(clear=True)
+        maintenance.reindex_site()
         replace_indexes(names)
         transaction.commit()
 

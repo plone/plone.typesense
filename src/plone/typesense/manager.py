@@ -69,7 +69,7 @@ class TypesenseManager:
 
     @property
     def enabled(self):
-        return bool(self._setting("enabled", False))
+        return bool(self.connector.enabled)
 
     @property
     def active(self) -> bool:
@@ -148,7 +148,17 @@ class TypesenseManager:
         """Let the search find what the current transaction has changed."""
         processor = queryUtility(interfaces.ITypesenseSearchIndexQueueProcessor, name="typesense")
         if processor is not None:
-            processor.send_before_search()
+            processor.send_changes()
+
+    @staticmethod
+    def _load_before_changes(result):
+        """Load all pages of a result before the current transaction changes any document.
+
+        ``for brain in catalog(review_state="private")`` would skip content while it publishes it.
+        """
+        processor = queryUtility(interfaces.ITypesenseSearchIndexQueueProcessor, name="typesense")
+        if processor is not None and not result.is_complete:
+            processor.open_results.add(result)
 
     def _run(self, searches: list) -> list:
         """Run several searches in one request and return the raw responses.
@@ -167,14 +177,17 @@ class TypesenseManager:
                 raise TypesenseError(response["error"], response.get("code", 1))
         return responses["results"]
 
-    def _search(self, query: dict, sort=None, start=0, size=None) -> dict:
-        """Return ``size`` hits from ``start`` on."""
-        size = min(size or self.bulk_size, MAX_PAGE_SIZE)
-        fields = "id,path"
-        params = {**query, "offset": start, "limit": size, "include_fields": fields}
+    def load_pages(self, query: dict, sort: str, starts: Iterable[int], size: int) -> list:
+        """Return the responses with ``size`` hits from each of these positions on."""
+        params = {**self._get_highlight_params(), **query, "limit": size}
+        params["include_fields"] = "id,path"
         if sort:
             params["sort_by"] = sort
-        return self._run([{**self._get_highlight_params(), **params}])[0]
+        searches = [{**params, "offset": start} for start in starts]
+        pages = []
+        for first in range(0, len(searches), MAX_SEARCHES):
+            pages += self._run(searches[first : first + MAX_SEARCHES])
+        return pages
 
     def get_document(self, hit: dict) -> dict:
         """Return all fields of the document of a hit."""
@@ -192,14 +205,18 @@ class TypesenseManager:
         Raises ``Unsupported`` if Typesense cannot evaluate all of the query.
         """
         result = TypesenseResult(self, query)
+        self._load_before_changes(result)
         return LazyMap(BrainFactory(self), result, len(result), result.found)
 
-    def _visible_criteria(self, query: dict) -> dict:
-        """Return the criteria ``CatalogTool.searchResults`` adds for the current user."""
+    def _visible_criteria(self, query: dict, kw: dict) -> dict:
+        """Return the criteria ``CatalogTool.searchResults`` adds for the current user.
+
+        Like there, only a path in ``kw`` can show inactive content of a folder.
+        """
         catalog = self.catalog
         show_inactive = query.get("show_inactive")
         if show_inactive is None:
-            show_inactive = catalog.allow_inactive(query)
+            show_inactive = catalog.allow_inactive(kw)
         user = getSecurityManager().getUser()
         criteria = {"allowedRolesAndUsers": catalog._listAllowedRolesAndUsers(user)}
         if not show_inactive:
@@ -215,6 +232,8 @@ class TypesenseManager:
             catalog._old_searchResults if check_perms else catalog._old_unrestrictedSearchResults
         )
         query = {**request, **kw} if isinstance(request, dict) else dict(kw)
+        for name in [name for name in query if name.startswith("sort-")]:
+            query[name.replace("-", "_")] = query.pop(name)
         used = {*query, *as_list(query.get("sort_on"))}
         if check_perms:
             used |= {"allowedRolesAndUsers", "effectiveRange"}
@@ -228,7 +247,7 @@ class TypesenseManager:
         try:
             if check_perms:
                 query.pop("allowedRolesAndUsers_range", None)
-                query.update(self._visible_criteria(query))
+                query.update(self._visible_criteria(query, kw))
             return self.search(query)
         except Unsupported as reason:
             log.debug("portal_catalog has to evaluate %r: %s", query, reason)
@@ -296,9 +315,13 @@ class TypesenseManager:
 
     def get_sort_values(self, name: str) -> dict:
         """Return the sort value of every record that has one."""
-        field, condition = get_index(self.catalog, name).get_sort(name)
+        index = get_index(self.catalog, name)
+        try:
+            field, condition = index.get_sort(name)
+        except Unsupported:
+            field, condition = index.field, ""
         documents = self._with_records(self._export(condition, ["path", field]))
-        return {record: document[field] for record, document in documents}
+        return {record: document[field] for record, document in documents if field in document}
 
     def count_values(self, name: str) -> dict:
         """Return how many documents have each value of an index."""

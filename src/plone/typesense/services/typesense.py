@@ -149,6 +149,7 @@ class _MaintenanceService(_TypesenseService):
         "indexed": "indexed_count",
         "deleted": "deleted_count",
         "missing": "missing_count",
+        "outdated": "outdated_count",
         "orphans": "orphan_count",
     }
 
@@ -193,7 +194,7 @@ class TypesenseConvert(_MaintenanceService):
     name = "@typesense-convert"
 
     def run(self, connector):
-        return maintenance.reindex_site(connector, clear=True)
+        return maintenance.rebuild(connector)
 
 
 class TypesenseRebuild(_MaintenanceService):
@@ -202,7 +203,7 @@ class TypesenseRebuild(_MaintenanceService):
     name = "@typesense-rebuild"
 
     def run(self, connector):
-        return maintenance.reindex_site(connector)
+        return maintenance.rebuild(connector)
 
 
 class TypesenseSync(_MaintenanceService):

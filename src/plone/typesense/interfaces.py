@@ -1,9 +1,6 @@
 from typing import Dict
-from typing import List
-from typing import Tuple
 from dataclasses import dataclass
 from dataclasses import field
-from Products.CMFCore.interfaces import IIndexQueueProcessor
 from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 from zope.interface import Interface
 
@@ -19,8 +16,17 @@ class IPloneTypesenseLayer(IDefaultBrowserLayer):
     """Marker interface that defines a browser layer."""
 
 
-class ITypesenseSearchIndexQueueProcessor(IIndexQueueProcessor):
-    """Index queue processor for Typesense."""
+class ITypesenseSearchIndexQueueProcessor(Interface):
+    """Collects what changes in portal_catalog and sends it to Typesense."""
+
+    def index(obj, attributes=None):
+        """Send the values of these indexes, or of all of them."""
+
+    def unindex(uuid, path):
+        """Delete a document."""
+
+    def send_changes():
+        """Send everything that has changed in this transaction so far."""
 
 
 class ITypesenseSettings(Interface):
@@ -31,14 +37,6 @@ class ITypesenseSettings(Interface):
     ``controlpanels.typesense_controlpanel.controlpanel.ITypesenseControlpanel``;
     importing that here would be circular, so the fields are declared where the
     control panel needs them and looked up by name from this interface.
-    """
-
-
-class IReindexActive(Interface):
-    """Marker put on the request while a full catalog rebuild is running.
-
-    The IndexProcessor uses it to decide that every attribute has to be
-    collected, rather than only the ones the catalog asked for.
     """
 
 
@@ -90,36 +88,22 @@ class IAdditionalIndexDataProvider(Interface):
 
 @dataclass
 class IndexingActions:
+    """The documents to index completely, to update and to delete, by their ids."""
 
-    index: Dict[str, dict]
-    reindex: Dict[str, dict]
-    unindex: Dict[str, dict]
-    uuid_path: Dict[str, str]
+    index: Dict[str, dict] = field(default_factory=dict)
+    reindex: Dict[str, dict] = field(default_factory=dict)
+    unindex: Dict[str, str] = field(default_factory=dict)
     #: All paths an object had in the transaction, a move changes it.
     all_paths: Dict[str, set] = field(default_factory=dict)
 
     def remember_path(self, uuid, path):
-        self.uuid_path[uuid] = path
-        self.all_paths.setdefault(uuid, set()).add(path)
+        self.all_paths[uuid] = self.all_paths.get(uuid, set()) | {path}
+
+    def copy(self):
+        """Return an independent copy, the values are never changed in place."""
+        return IndexingActions(
+            dict(self.index), dict(self.reindex), dict(self.unindex), dict(self.all_paths)
+        )
 
     def __len__(self):
-        size = 0
-        size += len(self.index)
-        size += len(self.reindex)
-        size += len(self.unindex)
-        return size
-
-    def all(self) -> List[Tuple[str, str, Dict]]:
-        all_data = []
-        for attr, action in (
-            ("index", "index"),
-            ("reindex", "update"),
-            ("unindex", "delete"),
-        ):
-            action_data = [
-                (uuid, data) for uuid, data in getattr(self, attr, {}).items()
-            ]
-            if action_data:
-                all_data.extend([(action, uuid, data) for uuid, data in action_data])
-        return all_data
-
+        return len(self.index) + len(self.reindex) + len(self.unindex)

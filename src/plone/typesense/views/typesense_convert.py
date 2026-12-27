@@ -21,7 +21,7 @@ class TypesenseConvert(MaintenanceView):
 
     def _run(self):
         return self._guarded(
-            lambda: maintenance.reindex_site(self.connector, clear=True)
+            lambda: maintenance.rebuild(self.connector)
         )
 
     #: The template refers to this name.

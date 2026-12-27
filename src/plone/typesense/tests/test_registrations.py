@@ -92,9 +92,13 @@ class TestCatalogPatchesAreLoaded(RegistrationTestBase):
         catalog = api.portal.get_tool("portal_catalog")
         self.assertTrue(hasattr(catalog, "_old_uncatalog_object"))
 
+    def test_catalog_object_is_patched(self):
+        catalog = api.portal.get_tool("portal_catalog")
+        self.assertTrue(hasattr(catalog, "_old_catalog_object"))
+
     def test_catalog_rebuild_is_patched(self):
         catalog = api.portal.get_tool("portal_catalog")
-        self.assertTrue(hasattr(catalog, "_old_manage_catalogRebuild"))
+        self.assertTrue(hasattr(catalog, "_old_clearFindAndRebuild"))
 
     def test_catalog_clear_is_patched(self):
         catalog = api.portal.get_tool("portal_catalog")

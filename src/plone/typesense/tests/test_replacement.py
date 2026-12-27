@@ -1,5 +1,7 @@
 """Plone keeps working when Typesense holds the data of catalog indexes."""
 
+from AccessControl.Permission import Permission
+from DateTime import DateTime
 from importlib.resources import files
 from plone import api
 from plone.app.contentlisting.interfaces import IContentListing
@@ -10,24 +12,32 @@ from plone.app.testing import TEST_USER_NAME
 from plone.app.testing import login
 from plone.app.uuid.utils import uuidToPhysicalPath
 from plone.registry.interfaces import IRegistry
+from plone.restapi.controlpanels import IControlpanel
+from plone.restapi.interfaces import IDeserializeFromJson
 from plone.restapi.search.handler import SearchHandler
 from plone.typesense import maintenance
 from plone.typesense.catalogindex import replaced_indexes
 from plone.typesense.catalogindex import TypesenseIndex
+from plone.typesense.interfaces import IPloneTypesenseLayer
+from plone.typesense.queueprocessor import get_unsent
 from plone.typesense.replacement import add_deleted_text_indexes
 from plone.typesense.replacement import is_replaceable
 from plone.typesense.replacement import replace_indexes
 from plone.typesense.replacement import restore_indexes
 from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
 from plone.typesense.utils import get_ts_only_indexes
+from plone.uuid.interfaces import IUUID
 from Products.GenericSetup.interfaces import IBody
 from Products.GenericSetup.testing import DummySetupEnviron
 from Products.ZCTextIndex.interfaces import IZCTextIndex
 from zope.component import getMultiAdapter
 from zope.component import getUtility
+from zope.interface import alsoProvides
 from zope.schema.interfaces import IVocabularyFactory
+from ZPublisher.HTTPRequest import record
 from xml.dom import minidom
 
+import json
 import transaction
 
 
@@ -60,7 +70,7 @@ class ReplacementTestCase(TypesenseEndToEndBase):
         self.toast = self.create("toast", "Toast with cheese", subject=("food",))
         api.content.transition(self.page, "publish")
         self.flush()
-        maintenance.reindex_site(clear=True)
+        maintenance.reindex_site()
         replace_indexes(self.replaced)
         self.flush()
 
@@ -188,6 +198,26 @@ class TestReplacedTextIndexes(ReplacementTestCase):
             self.create("pretzel", "Pretzel")
             self.flush()
         self.assertEqual(["pretzel"], self.ids(id="pretzel"))
+
+    def test_changes_from_an_outage_are_sent_with_a_later_change(self):
+        port = api.portal.get_registry_record(f"{PREFIX}.port")
+        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
+        with self.assertLogs("plone.typesense", "ERROR"):
+            self.create("pretzel", "Pretzel")
+            api.content.transition(self.page, "retract")
+            api.content.delete(self.toast)
+            self.flush()
+        api.portal.set_registry_record(f"{PREFIX}.port", port)
+        self.flush()
+        self.assertGreaterEqual(len(get_unsent(self.catalog)), 3)
+        self.create("roll", "Roll")
+        self.flush()
+        self.assertEqual({}, get_unsent(self.catalog))
+        self.assertEqual(["pretzel"], self.ids(Title="pretzel"))
+        self.assertEqual([], self.ids(Title="toast"))
+        logout()
+        self.assertEqual([], self.ids(Title="bagel"))
 
     def test_the_catalog_profile_of_an_addon_keeps_the_replacement(self):
         import_catalog_xml(self.catalog)
@@ -324,7 +354,7 @@ class TestReplacing(TypesenseEndToEndBase):
         self.flush()
 
     def test_typesense_needs_all_documents_first(self):
-        maintenance.reindex_site(clear=True)
+        maintenance.reindex_site()
         self.connector.delete([api.content.get_uuid(self.portal.bagel)])
         with self.assertRaisesRegex(ValueError, "lacks 1 documents"):
             replace_indexes(TEXTS)
@@ -337,7 +367,7 @@ class TestReplacing(TypesenseEndToEndBase):
         self.assertEqual(set(), replaced_indexes(self.catalog))
 
     def test_replacing_routes_the_queries(self):
-        maintenance.reindex_site(clear=True)
+        maintenance.reindex_site()
         replace_indexes(["Subject"])
         self.assertIn("Subject", get_ts_only_indexes())
         self.assertEqual([], replace_indexes(["Subject"]))
@@ -349,3 +379,75 @@ class TestReplacing(TypesenseEndToEndBase):
         registry = getUtility(IRegistry)
         registry[f"{PREFIX}.enabled"] = False
         self.assertEqual(1, len(self.catalog(SearchableText="bagel")))
+
+
+class TestLikeTheCatalog(ReplacementTestCase):
+    """Details of ``CatalogTool.searchResults`` and ZCatalog that are easy to miss."""
+
+    def test_only_a_path_argument_can_show_expired_content(self):
+        Permission("Access inactive portal content", (), self.page).setRoles(["Anonymous"])
+        self.page.setExpirationDate(DateTime() - 1)
+        self.page.reindexObject()
+        self.flush()
+        logout()
+        path = "/".join(self.page.getPhysicalPath())
+        self.assertEqual(["bagel"], self.ids(Title="bagel", path=path))
+        self.assertEqual(0, len(self.catalog({"Title": "bagel", "path": path})))
+
+    def test_other_spellings_of_the_sort_options(self):
+        query = {"Title": "cheese", "sort-on": "sortable_title", "sort-order": "descending"}
+        self.assertEqual(["toast", "bagel"], [brain.getId for brain in self.catalog(query)])
+
+    def test_an_empty_batch(self):
+        result = self.catalog(Title="cheese", sort_on="sortable_title", b_size=0)
+        self.assertEqual(0, len(result))
+
+    def test_a_query_plan_does_not_depend_on_the_answer(self):
+        first, second = (
+            self.catalog._catalog.getIndex("Title").make_query({"Title": "bagel"}) for _ in "12"
+        )
+        self.assertEqual(repr(first), repr(second))
+
+
+class TestSortingByReplacedIndexes(ReplacementTestCase):
+    replaced = ("Subject", "UID", "is_folderish", "Type")
+
+    def test_the_order_is_the_same(self):
+        def order():
+            query = {"portal_type": "Document"}
+            return {
+                name: [brain.getId for brain in self.catalog(sort_on=name, **query)]
+                for name in self.replaced
+            }
+
+        replaced = order()
+        self.assertEqual({2}, {len(ids) for ids in replaced.values()})
+        restore_indexes()
+        self.assertEqual(order(), replaced)
+
+    def test_a_range_from_a_request_form(self):
+        value = record()
+        value.query, value.range = "Pa", "min"
+        self.assertEqual(["bagel", "toast"], self.ids(Type=value, portal_type="Document"))
+        value.query = "Pb"
+        self.assertEqual([], self.ids(Type=value, portal_type="Document"))
+
+
+class TestSwitchingOff(ReplacementTestCase):
+    def test_the_registry_alone_does_not_switch_off_what_portal_catalog_needs(self):
+        api.portal.set_registry_record(f"{PREFIX}.enabled", False)
+        api.content.transition(self.page, "retract")
+        self.flush()
+        self.assertEqual(["bagel", "toast"], self.ids(SearchableText="cheese"))
+        logout()
+        self.assertEqual([], self.ids(SearchableText="cheese"))
+
+    def test_the_rest_api_restores_the_indexes(self):
+        request = self.layer["request"]
+        request["BODY"] = json.dumps({"enabled": False})
+        panel = getMultiAdapter((self.portal, request), IControlpanel, "typesense_controlpanel")
+        alsoProvides(request, IPloneTypesenseLayer)
+        IDeserializeFromJson(panel)()
+        self.assertEqual(set(), replaced_indexes(self.catalog))
+        self.assertFalse(self.connector.enabled)
+        self.assertEqual(["bagel"], self.ids(Title="bagel"))

@@ -46,3 +46,10 @@ class TestUpgrade4(TypesenseEndToEndBase):
         before = len(self.server.requests)
         self.upgrade()
         self.assertEqual(before, len(self.server.requests))
+
+    def test_a_site_that_deleted_its_text_indexes_and_switched_typesense_off(self):
+        self.catalog.manage_delIndex(["Title", "Description", "SearchableText"])
+        api.portal.set_registry_record(f"{PREFIX}.enabled", False)
+        self.upgrade()
+        self.assertEqual(set(), replaced_indexes(self.catalog))
+        self.assertEqual(1, len(self.catalog(SearchableText="bagel")))

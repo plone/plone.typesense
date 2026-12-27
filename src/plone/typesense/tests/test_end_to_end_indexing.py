@@ -189,7 +189,7 @@ class TestSearchableTextIndexRemoval(TypesenseEndToEndBase):
 
     def test_searchable_text_still_reaches_typesense_without_catalog_index(self):
         """This is the whole value proposition of the integration."""
-        maintenance.reindex_site(clear=True)
+        maintenance.reindex_site()
         replace_indexes(["SearchableText"])
 
         api.content.create(

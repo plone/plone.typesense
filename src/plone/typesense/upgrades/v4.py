@@ -3,6 +3,7 @@
 from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.replacement import add_deleted_text_indexes
+from plone.typesense.replacement import fill_indexes
 from plone.typesense.replacement import replace_indexes
 from zope.component import getUtility
 
@@ -17,5 +18,7 @@ def upgrade(context):
     context.runImportStepFromProfile("profile-plone.typesense:default", "plone.app.registry")
     deleted = add_deleted_text_indexes()
     if getUtility(ITypesenseConnector).enabled:
-        maintenance.reindex_site(clear=True)
+        maintenance.reindex_site()
         replace_indexes(deleted)
+    elif deleted:
+        fill_indexes(deleted)

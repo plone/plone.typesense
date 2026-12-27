@@ -21,6 +21,9 @@ from plone.typesense.interfaces import IPloneTypesenseLayer
 from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
 
 
+PREFIX = "plone.typesense.typesense_controlpanel"
+
+
 class MaintenanceBase(TypesenseEndToEndBase):
 
     def setUp(self):
@@ -156,19 +159,22 @@ class TestConvertView(MaintenanceBase):
             return original(*args)
 
         original = maintenance.index_documents
+        new = self.connector._get_next_aliased_collection_name(old)
         with mock.patch.object(maintenance, "index_documents", index_documents):
             self.post("typesense-convert")
 
-        self.assertEqual([old], used)
-        self.assertNotEqual(old, self.server.resolve("content"))
+        # The second call looks for changes others have made during the rebuild.
+        self.assertEqual([old, new], used)
         self.assertEqual([self.server.resolve("content")], list(self.server.documents))
 
     def test_a_failed_rebuild_keeps_the_old_collection(self):
         self.make_content(count=2)
         old = self.server.resolve("content")
-        with mock.patch.object(self.connector, "index", side_effect=RuntimeError):
+        api.portal.set_registry_record(f"{PREFIX}.index_batch_size", 1)
+        results = [[], RuntimeError("no memory left")]
+        with mock.patch.object(self.connector, "index", side_effect=results):
             view = self.post("typesense-convert")
-        self.assertIn("the old collection stays in use", view.error)
+        self.assertEqual("no memory left", view.error)
         self.assertEqual(old, self.server.resolve("content"))
         self.assertTrue(self.server.documents[old])
 

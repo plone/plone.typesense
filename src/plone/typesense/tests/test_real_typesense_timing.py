@@ -257,7 +257,7 @@ class TestRebuildThroughput(RealTimingBase):
         """The claim 10.1 could not make without a server: it finishes."""
         before = _rss_mb()
         start = time.perf_counter()
-        result = maintenance.reindex_site(clear=True)
+        result = maintenance.reindex_site()
         elapsed = time.perf_counter() - start
         after = _rss_mb()
 

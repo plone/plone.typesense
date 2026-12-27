@@ -13,14 +13,14 @@ class ITypesenseReindexCollection(Interface):
 
 @implementer(ITypesenseReindexCollection)
 class TypesenseReindexCollection(MaintenanceView):
-    """Reindex the whole site into the existing Typesense collection.
+    """Reindex the whole site into a new Typesense collection.
 
     Documents are extracted through the IndexProcessor, the same code path a
     normal edit takes, and sent in batches of ``index_batch_size``.
     """
 
     def _run(self):
-        return self._guarded(lambda: maintenance.reindex_site(self.connector))
+        return self._guarded(lambda: maintenance.rebuild(self.connector))
 
     #: The template refers to this name.
     @property

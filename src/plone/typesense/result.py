@@ -12,6 +12,7 @@ the fallback for documents the catalog no longer knows about.
 from Acquisition import aq_base
 from Acquisition import aq_get
 from Acquisition import aq_parent
+from math import ceil
 from plone.typesense import interfaces
 from plone.typesense import log
 from plone.typesense.utils import get_brain_from_path
@@ -172,8 +173,8 @@ class TypesenseResult:
         self.manager = manager
         self.start = max(int(query.get("b_start") or 0), 0)
         size = query.get("b_size")
-        limit = int(size if size is not None else query.get("sort_limit") or 0) or None
-        if size is None:
+        limit = int(query.get("sort_limit") or 0) or None if size is None else int(size)
+        if limit is None:
             self.start = 0
         self.page_size = min(limit or manager.bulk_size or 50, MAX_PAGE_SIZE)
         assembler = self._assembler(manager)
@@ -182,7 +183,7 @@ class TypesenseResult:
         self.sort = sort or self.query.pop("sort_by", "")
         self.query.pop("sort_by", None)
         self.pages = {}
-        first = self._load_page(0)
+        first = self._load_pages([0])[0]
         self.found = first.get("found", 0)
         available = max(self.found - self.start, 0)
         self.count = available if limit is None else min(available, limit)
@@ -201,11 +202,19 @@ class TypesenseResult:
         # Outside a request (upgrade steps, scripts) there is nothing to adapt.
         return TypesenseQueryAssembler(request, manager)
 
-    def _load_page(self, number):
-        start = self.start + number * self.page_size
-        result = self.manager._search(self.query, self.sort, start, self.page_size)
-        self.pages[number] = result.get("hits", [])
-        return result
+    def _load_pages(self, numbers):
+        starts = [self.start + number * self.page_size for number in numbers]
+        results = self.manager.load_pages(self.query, self.sort, starts, self.page_size)
+        self.pages |= {n: result.get("hits", []) for n, result in zip(numbers, results)}
+        return results
+
+    @property
+    def is_complete(self):
+        return len(self.pages) * self.page_size >= self.count
+
+    def load_all_pages(self):
+        numbers = range(ceil(self.count / self.page_size))
+        self._load_pages([number for number in numbers if number not in self.pages])
 
     def __len__(self):
         return self.count
@@ -222,7 +231,7 @@ class TypesenseResult:
             raise IndexError(key)
         number, offset = divmod(position, self.page_size)
         if number not in self.pages:
-            self._load_page(number)
+            self._load_pages([number])
         page = self.pages[number]
         if offset >= len(page):
             raise IndexError(key)

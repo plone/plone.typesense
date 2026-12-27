@@ -123,7 +123,7 @@ class TestRealTypesenseSearch(unittest.TestCase):
         processor.index(self.doc1, attributes=None)
         processor.index(self.doc2, attributes=None)
         processor.index(self.doc3, attributes=None)
-        processor.commit()
+        processor.send_changes()
 
         # Give Typesense a moment to index
         time.sleep(0.5)

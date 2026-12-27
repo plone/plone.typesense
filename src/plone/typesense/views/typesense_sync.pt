@@ -33,9 +33,11 @@
             <td tal:content="results/typesense_count">0</td>
           </tr>
           <tr>
-            <th i18n:translate="">Missing / indexed</th>
+            <th i18n:translate="">Missing / outdated / indexed</th>
             <td>
-              <span tal:content="results/missing">0</span> / <span tal:content="results/indexed">0</span>
+              <span tal:content="results/missing">0</span> /
+              <span tal:content="results/outdated">0</span> /
+              <span tal:content="results/indexed">0</span>
             </td>
           </tr>
           <tr>

@@ -4,6 +4,8 @@ from plone import api
 from plone.app.registry.browser.controlpanel import ControlPanelFormWrapper
 from plone.app.registry.browser.controlpanel import RegistryEditForm
 from plone.restapi.controlpanels import RegistryConfigletPanel
+from plone.restapi.deserializer.controlpanels import ControlpanelDeserializeFromJson
+from plone.restapi.interfaces import IDeserializeFromJson
 from plone.typesense import _
 from plone.typesense import log
 from plone.typesense import maintenance
@@ -17,7 +19,24 @@ from Products.statusmessages.interfaces import IStatusMessage
 from z3c.form import button
 from zope.component import adapter
 from zope.component import getUtility
+from zope.interface import implementer
 from zope.interface import Interface
+
+
+def _collection_settings():
+    names = ("enabled", "collection", "ts_schema")
+    return {name: api.portal.get_registry_record(f"{REGISTRY_PREFIX}.{name}") for name in names}
+
+
+def _follow_settings(before):
+    """Do what a change of the settings requires, and return the result of a rebuild."""
+    after = _collection_settings()
+    if before["enabled"] and not after["enabled"]:
+        restore_indexes()
+    elif after["enabled"] and before != after:
+        # Replaced indexes find nothing in a new or empty collection.
+        return maintenance.rebuild()
+    return None
 
 
 class TypesenseControlpanel(RegistryEditForm):
@@ -35,23 +54,17 @@ class TypesenseControlpanel(RegistryEditForm):
         if errors:
             self.status = self.formErrorsMessage
             return False
-        before = {name: self._setting(name) for name in ("enabled", "collection", "ts_schema")}
+        before = _collection_settings()
         self.applyChanges(data)
-        after = {name: self._setting(name) for name in before}
-        if before["enabled"] and not after["enabled"]:
-            restore_indexes()
-        elif after["enabled"] and before != after:
-            # Replaced indexes find nothing in a new or empty collection.
-            self._rebuild()
+        self._report(lambda: _follow_settings(before))
         return True
 
-    @staticmethod
-    def _setting(name):
-        return api.portal.get_registry_record(f"{REGISTRY_PREFIX}.{name}")
-
-    def _rebuild(self):
+    def _report(self, rebuild):
+        """Rebuild the collection if necessary, and tell how it went."""
         try:
-            result = maintenance.reindex_site(clear=True)
+            result = rebuild()
+            if result is None:
+                return
         except Exception as error:  # NOQA W0703 - the settings can be corrected in this form
             log.exception("Could not rebuild the collection")
             self._show(_("Typesense error: ${error}", mapping={"error": str(error)}), "error")
@@ -84,7 +97,7 @@ class TypesenseControlpanel(RegistryEditForm):
 
     @button.buttonAndHandler(_("clear and rebuild"), name="clear_and_rebuild")
     def handle_clear_and_rebuild(self, action):
-        self._rebuild()
+        self._report(maintenance.rebuild)
         self.request.response.redirect(self.request.getURL())
 
     @button.buttonAndHandler(_("choose indexes"), name="indexes")
@@ -107,3 +120,14 @@ class TypesenseControlpanelConfigletPanel(RegistryConfigletPanel):
     title = _("Typesense Controlpanel")
     group = ""
     schema_prefix = "plone.typesense.typesense_controlpanel"
+
+
+@implementer(IDeserializeFromJson)
+@adapter(TypesenseControlpanelConfigletPanel)
+class SettingsDeserializer(ControlpanelDeserializeFromJson):
+    """Changes the settings through ``@controlpanels`` with the same effect as the form."""
+
+    def __call__(self, mask_validation_errors=True):
+        before = _collection_settings()
+        super().__call__(mask_validation_errors)
+        _follow_settings(before)

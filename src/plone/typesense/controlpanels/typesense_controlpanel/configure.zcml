@@ -17,6 +17,6 @@
   <adapter
     factory=".form.TypesenseControlpanelConfigletPanel"
     name="typesense_controlpanel" />
-
+  <adapter factory=".form.SettingsDeserializer" />
 
 </configure>

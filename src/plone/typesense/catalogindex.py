@@ -16,6 +16,7 @@ from Products.ZCTextIndex.ZCTextIndex import ZCTextIndex
 from zope.component import getUtility
 from zope.interface import directlyProvides
 from zope.interface import implementedBy
+from ZPublisher.HTTPRequest import record
 
 from plone.typesense import log
 from plone.typesense.interfaces import ITypesenseManager
@@ -139,6 +140,8 @@ class TypesenseIndex(SimpleItem):
         query = dict(query)
         answer = query.setdefault(ANSWER, _Answer(dict(query)))
         value = query[self.id]
+        if isinstance(value, record):
+            value = dict(value.__dict__)
         options = value if isinstance(value, dict) else {"query": value}
         query[self.id] = {**options, ANSWER: answer}
         return query
@@ -206,6 +209,10 @@ class _Answer:
 
     def __init__(self, query):
         self.query = query
+
+    def __repr__(self):
+        # ZCatalog keeps the plan of a query under the text of its values, for every new text.
+        return "<answer>"
 
     @cached_property
     def _part(self):

@@ -27,8 +27,10 @@ from plone.app.testing import login
 from plone.app.testing import logout
 from plone.app.testing import setRoles
 from plone.app.textfield.value import RichTextValue
+from unittest import mock
 from zope.component import getUtility
 
+from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import exact_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
@@ -417,6 +419,47 @@ class TestWritePath(RealTypesenseBase):
             q="*", filter_by=f"id:=`{uuid}`", query_by="Title"
         )
         self.assertEqual(0, response["found"])
+
+
+    def test_many_documents_are_deleted_at_once(self):
+        """Their ids do not fit into one URL."""
+        ids = [f"{number:032x}" for number in range(300)]
+        self.connector.index([{"id": id_, "Title": "Many"} for id_ in ids])
+        self.connector.delete(ids[1:])
+        self.assertEqual(1, self.raw_search(q="Many", query_by="Title")["found"])
+
+    def test_a_rebuild_replaces_the_collection(self):
+        self.make("kept", "Kept")
+        self.flush()
+        before = self.collection().retrieve()["name"]
+        maintenance.reindex_site()
+        self.assertNotEqual(before, self.collection().retrieve()["name"])
+        names = {collection["name"] for collection in self.client().collections.retrieve()}
+        self.assertNotIn(before, names)
+        self.assertEqual(["Kept"], self.titles(self.catalog(Title="kept")))
+
+    def test_drift_is_repaired(self):
+        obj = self.make("drift", "Drift")
+        self.flush()
+        uuid = api.content.get_uuid(obj)
+        self.assertEqual(0, maintenance.synchronize()["outdated"])
+        self.connector.update([{"id": uuid, "allowedRolesAndUsers": ["Manager"]}])
+        self.connector.index([{"id": "orphan", "Title": "Orphan", "path": "/plone/orphan"}])
+        result = maintenance.synchronize()
+        self.assertEqual((1, 1), (result["outdated"], result["orphans"]))
+        self.assertEqual(0, maintenance.synchronize()["outdated"])
+
+    def test_documents_that_were_not_sent_are_hidden(self):
+        kept, changed = self.make("kept", "Same word"), self.make("changed", "Same word")
+        self.flush()
+        with (
+            mock.patch.object(self.connector, "index", side_effect=RuntimeError),
+            self.assertLogs("plone.typesense", "ERROR"),
+        ):
+            changed.reindexObject()
+            self.flush()
+        found = self.catalog(Title="word", sort_on="sortable_title")
+        self.assertEqual([kept.getId()], [brain.getId for brain in found])
 
 
 class TestHighlighting(RealTypesenseBase):

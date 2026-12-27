@@ -1,12 +1,13 @@
-import typesense
 try:
     from plone.restapi.services import Service
 except ImportError:
     Service = object
+from plone.protect.interfaces import IDisableCSRFProtection
 from plone.typesense import log
 from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from zope.component import getUtility
+from zope.interface import alsoProvides
 
 
 class _TypesenseService(Service):
@@ -157,6 +158,8 @@ class _MaintenanceService(_TypesenseService):
         raise NotImplementedError
 
     def reply(self):
+        # A form on another website cannot set the Accept header that leads here.
+        alsoProvides(self.request, IDisableCSRFProtection)
         connector = getUtility(ITypesenseConnector)
         if not connector.enabled:
             self.request.response.setStatus(400)

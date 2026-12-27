@@ -2,15 +2,21 @@
 
 from plone import api
 from plone.app.testing import logout
+from plone.app.testing import SITE_OWNER_NAME
+from plone.app.testing import SITE_OWNER_PASSWORD
 from plone.app.testing import TEST_USER_ID
+from plone.testing.zope import Browser
 from plone.typesense import maintenance
+from plone.typesense.interfaces import IndexingActions
 from plone.typesense.queueprocessor import get_unsent
+from plone.typesense.queueprocessor import remember_unsent
 from plone.typesense.tests.test_replacement import ReplacementTestCase
 from plone.uuid.interfaces import IUUID
 from transaction import TransactionManager
 from unittest import mock
 from ZODB.POSException import ConflictError
 
+import json
 import transaction
 
 
@@ -183,6 +189,19 @@ class TestSynchronize(TransactionTestCase):
         self.assertEqual(1, maintenance.synchronize()["outdated"])
         self.assertEqual(["bagel"], self.ids(Title="croissant"))
         self.assertEqual({}, get_unsent(self.catalog))
+
+    def test_the_rest_service_saves_that_documents_are_sent(self):
+        remember_unsent(self.catalog, IndexingActions(all_paths={IUUID(self.page): {"/plone/bagel"}}))
+        self.flush()
+        self.assertEqual([], self.ids(Title="bagel"))
+        browser = Browser(self.layer["app"])
+        browser.addHeader("Accept", "application/json")
+        browser.addHeader("Authorization", f"Basic {SITE_OWNER_NAME}:{SITE_OWNER_PASSWORD}")
+        browser.post(f"{self.portal.absolute_url()}/@typesense-sync", "")
+        self.assertEqual(1, json.loads(browser.contents)["outdated_count"])
+        transaction.begin()
+        self.assertEqual({}, get_unsent(self.catalog))
+        self.assertEqual(["bagel"], self.ids(Title="bagel"))
 
     def test_content_that_others_create_in_the_meantime(self):
         catalog, transactions = self.other_catalog()

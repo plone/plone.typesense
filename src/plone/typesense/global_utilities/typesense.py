@@ -1,3 +1,7 @@
+from contextlib import contextmanager
+from time import monotonic
+
+import httpx
 import json
 import os
 import threading
@@ -29,6 +33,26 @@ class TypesenseError(Exception):
         return "<TypesenseError %r %d>" % (self.reason, self.exit_status)
 
 
+class TypesenseUnavailable(TypesenseError):
+    """Typesense did not answer a moment ago."""
+
+    def __init__(self):
+        super().__init__("Typesense did not answer a moment ago")
+
+
+#: What the client raises if Typesense cannot be reached or is not ready.
+NO_ANSWER = (
+    httpx.TransportError,
+    OSError,
+    typesense.exceptions.HTTPStatus0Error,
+    typesense.exceptions.ServiceUnavailable,
+    typesense.exceptions.Timeout,
+)
+
+#: How long to do without Typesense after it did not answer, in seconds.
+PAUSE_AFTER_FAILURE = 10
+
+
 class ITypesenseConnector(Interface):
     """Marker for TypesenseConnector"""
 
@@ -39,6 +63,7 @@ class TypesenseConnector:
 
     def __init__(self):
         self.data = threading.local()
+        self._unavailable = None
 
     @property
     def enabled(self):
@@ -196,6 +221,26 @@ class TypesenseConnector:
             client = self.data.client = typesense.Client(config)
             self.data.config = config
         return client
+
+    @contextmanager
+    def request(self):
+        """Yield the client, and give up at once if Typesense did not answer a moment ago.
+
+        The client repeats a failed request for some seconds.  Without this, every search of a
+        page and every change would wait for that during an outage.
+        """
+        client = self.get_client()
+        config = self.data.config
+        if self._unavailable:
+            failed_config, until = self._unavailable
+            if failed_config == config and monotonic() < until:
+                raise TypesenseUnavailable
+        try:
+            yield client
+        except NO_ANSWER:
+            self._unavailable = (config, monotonic() + PAUSE_AFTER_FAILURE)
+            raise
+        self._unavailable = None
 
     def test_connection(self):
         ts = self.get_client()

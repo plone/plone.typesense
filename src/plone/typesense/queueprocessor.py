@@ -309,13 +309,14 @@ class IndexProcessor(threading.local):
         connector = self.ts_connector
         documents = [{**data, "id": uuid} for uuid, data in actions.index.items()]
         updates = [{**data, "id": uuid} for uuid, data in actions.reindex.items()]
-        # An object that Typesense does not have yet needs all of its fields.
-        for uuid in connector.update(updates):
-            obj, _path = self._find_object(uuid, actions.all_paths[uuid])
-            if obj is not None:
-                documents.append({**self.get_data(uuid, obj=obj), "id": uuid})
-        connector.index(documents)
-        connector.delete(actions.unindex)
+        with connector.request():
+            # An object that Typesense does not have yet needs all of its fields.
+            for uuid in connector.update(updates):
+                obj, _path = self._find_object(uuid, actions.all_paths[uuid])
+                if obj is not None:
+                    documents.append({**self.get_data(uuid, obj=obj), "id": uuid})
+            connector.index(documents)
+            connector.delete(actions.unindex)
 
     def _find_object(self, uuid, paths):
         """Return the object with this document id and its path, it can have moved."""

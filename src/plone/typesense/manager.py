@@ -18,6 +18,7 @@ from plone.typesense import log
 from plone.typesense import utils
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.global_utilities.typesense import TypesenseError
+from plone.typesense.global_utilities.typesense import TypesenseUnavailable
 from plone.typesense.indexes import exact_key
 from plone.typesense.indexes import EXACT_PREFIX
 from plone.typesense.indexes import get_index
@@ -171,7 +172,8 @@ class TypesenseManager:
         name = connector.collection_base_name
         searches = [{**SEARCH_DEFAULTS, **search, "collection": name} for search in searches]
         log.debug("Typesense searches: %r", searches)
-        responses = connector.get_client().multi_search.perform({"searches": searches}, {})
+        with connector.request() as client:
+            responses = client.multi_search.perform({"searches": searches}, {})
         for response in responses["results"]:
             if "error" in response:
                 raise TypesenseError(response["error"], response.get("code", 1))
@@ -253,10 +255,11 @@ class TypesenseManager:
             log.debug("portal_catalog has to evaluate %r: %s", query, reason)
         except (ParseError, QueryError):
             raise
-        except Exception:  # NOQA W0703
+        except Exception as error:  # NOQA W0703
             if self.raise_search_exception:
                 raise
-            log.error("Error running query: %r", query, exc_info=True)
+            has_been_logged = isinstance(error, TypesenseUnavailable)
+            log.error("Error running query: %r", query, exc_info=not has_been_logged)
         return search_catalog(request, **kw)
 
     # -- what the replaced indexes of portal_catalog ask for
@@ -268,12 +271,13 @@ class TypesenseManager:
         """
         self._send_changes()
         connector = self.connector
-        documents = connector.get_client().collections[connector.collection_base_name].documents
         params = {"include_fields": ",".join(fields)}
         if filter_by:
             params["filter_by"] = filter_by
-        for line in documents.export(params).splitlines():
-            yield json.loads(line)
+        with connector.request() as client:
+            documents = client.collections[connector.collection_base_name].documents
+            lines = documents.export(params).splitlines()
+        yield from map(json.loads, lines)
 
     def _search_all(self, params: dict) -> Iterator[dict]:
         search = {**params, "limit": MAX_PAGE_SIZE, "include_fields": "path"}

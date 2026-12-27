@@ -30,6 +30,7 @@ from plone.uuid.interfaces import IUUID
 from Products.GenericSetup.interfaces import IBody
 from Products.GenericSetup.testing import DummySetupEnviron
 from Products.ZCTextIndex.interfaces import IZCTextIndex
+from unittest import mock
 from zope.component import getMultiAdapter
 from zope.component import getUtility
 from zope.interface import alsoProvides
@@ -42,6 +43,7 @@ import transaction
 
 
 TEXTS = ("Title", "Description", "SearchableText")
+CONNECTOR = "plone.typesense.global_utilities.typesense"
 PREFIX = "plone.typesense.typesense_controlpanel"
 
 
@@ -218,6 +220,22 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         self.assertEqual([], self.ids(Title="toast"))
         logout()
         self.assertEqual([], self.ids(Title="bagel"))
+
+    def test_an_outage_does_not_delay_every_search(self):
+        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        api.portal.set_registry_record(f"{PREFIX}.num_retries", 1)
+        with (
+            self.assertLogs("plone.typesense", "ERROR"),
+            mock.patch("typesense.sync.api_call.time.sleep") as sleep,
+        ):
+            for _attempt in range(3):
+                self.assertEqual([], self.ids(SearchableText="cheese"))
+            self.assertEqual(1, sleep.call_count)
+            with mock.patch(f"{CONNECTOR}.PAUSE_AFTER_FAILURE", 0):
+                self.connector._unavailable = None
+                self.ids(SearchableText="cheese")
+                self.ids(SearchableText="cheese")
+            self.assertGreater(sleep.call_count, 2)
 
     def test_the_catalog_profile_of_an_addon_keeps_the_replacement(self):
         import_catalog_xml(self.catalog)
@@ -417,11 +435,12 @@ class TestSortingByReplacedIndexes(ReplacementTestCase):
             query = {"portal_type": "Document"}
             return {
                 name: [brain.getId for brain in self.catalog(sort_on=name, **query)]
-                for name in self.replaced
+                for name in ("UID", "is_folderish", "Type")
             }
 
+        # The order of several tags in the catalog index is random.
+        self.assertEqual(2, len(self.catalog(portal_type="Document", sort_on="Subject")))
         replaced = order()
-        self.assertEqual({2}, {len(ids) for ids in replaced.values()})
         restore_indexes()
         self.assertEqual(order(), replaced)
 

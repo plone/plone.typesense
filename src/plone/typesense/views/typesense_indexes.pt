@@ -1,0 +1,94 @@
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:metal="http://xml.zope.org/namespaces/metal"
+      xmlns:tal="http://xml.zope.org/namespaces/tal"
+      xmlns:i18n="http://xml.zope.org/namespaces/i18n"
+      i18n:domain="plone.typesense"
+      metal:use-macro="context/main_template/macros/master">
+<body>
+
+  <metal:custom_title fill-slot="content-title">
+    <h1 i18n:translate="">Indexes in Typesense</h1>
+  </metal:custom_title>
+
+  <metal:content-core fill-slot="content-core">
+  <metal:block define-macro="content-core">
+
+    <div class="alert alert-danger" role="alert"
+         tal:condition="view/error|nothing">
+      <strong i18n:translate="">Operation failed</strong>
+      <span tal:content="view/error">error</span>
+    </div>
+
+    <div class="alert alert-info" role="alert"
+         tal:condition="view/results|nothing"
+         tal:define="replaced python:(view.results or {}).get('replaced');
+                     restored python:(view.results or {}).get('restored')">
+      <tal:replaced tal:condition="replaced">
+        <span i18n:translate="">Typesense answers for these indexes now:</span>
+        <span tal:content="python:', '.join(replaced)">Title</span>
+      </tal:replaced>
+      <tal:restored tal:condition="restored">
+        <span i18n:translate="">The catalog answers for these indexes again:</span>
+        <span tal:content="python:', '.join(restored)">Title</span>
+      </tal:restored>
+      <span tal:condition="python:not replaced and not restored"
+            i18n:translate="">Nothing had to be changed.</span>
+    </div>
+
+    <p i18n:translate="">
+      An index that Typesense takes over holds no data in the catalog any more. Without a
+      connection to Typesense, queries for it find nothing.
+    </p>
+
+    <form method="POST"
+          tal:attributes="action string:${context/absolute_url}/@@typesense-indexes">
+      <input type="hidden"
+             name="_authenticator"
+             tal:attributes="value context/@@authenticator/token" />
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th scope="col"><span class="visually-hidden" i18n:translate="">Select</span></th>
+            <th scope="col" i18n:translate="">Index</th>
+            <th scope="col" i18n:translate="">Type</th>
+            <th scope="col" i18n:translate="">Answered by</th>
+            <th scope="col" i18n:translate="">Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr tal:repeat="index view/indexes">
+            <td>
+              <input type="checkbox"
+                     class="form-check-input"
+                     name="names:list"
+                     tal:condition="index/is_selectable"
+                     tal:attributes="value index/name;
+                                     id string:index-${index/name}" />
+            </td>
+            <td>
+              <label tal:attributes="for string:index-${index/name}"
+                     tal:content="index/name">Title</label>
+            </td>
+            <td tal:content="index/type">ZCTextIndex</td>
+            <td>
+              <strong tal:condition="index/is_replaced">Typesense</strong>
+              <span tal:condition="not:index/is_replaced"
+                    i18n:translate="">Catalog</span>
+            </td>
+            <td tal:content="index/advice"
+                i18n:translate="">Recommended</td>
+          </tr>
+        </tbody>
+      </table>
+      <button type="submit" name="replace" value="1"
+              class="btn btn-primary"
+              i18n:translate="">Move to Typesense</button>
+      <button type="submit" name="restore" value="1"
+              class="btn btn-secondary"
+              i18n:translate="">Bring back to the catalog</button>
+    </form>
+
+  </metal:block>
+  </metal:content-core>
+</body>
+</html>

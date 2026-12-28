@@ -1,0 +1,407 @@
+#--- PLEASE EDIT THE LINES BELOW CORRECTLY ---
+#SOME DESCRIPTIVE TITLE.
+#FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"POT-Creation-Date: 2026-12-27 23:37+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI +ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0\n"
+"Language-Code: en\n"
+"Language-Name: English\n"
+"Preferred-Encodings: utf-8 latin1\n"
+"Domain: plone.typesense\n"
+
+#: ../views/typesense_sync.pt:56
+msgid "${count} documents changed while Typesense did not answer. Searches leave them out until they are sent, which happens now or with one of the next changes."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:83
+msgid "Additional Typesense nodes"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:129
+msgid "Additional Typesense schema options"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:38
+msgid "An index that Typesense takes over holds no data in the catalog any more. Without a connection to Typesense, queries for it find nothing."
+msgstr ""
+
+#: ../views/typesense_indexes.pt:54
+msgid "Answered by"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:86
+msgid "Bring back to the catalog"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:272
+msgid "By default a failing Typesense search is logged and the query falls back to portal_catalog. There, an index that Typesense has taken over finds nothing. Enable this while developing to see the error instead."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:81
+msgid "Cancel"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:75
+msgid "Catalog"
+msgstr ""
+
+#: ../views/typesense_sync.pt:28
+msgid "Catalog documents"
+msgstr ""
+
+#: ../views/typesense_reindex_collection.pt:32
+msgid "Catalogued objects"
+msgstr ""
+
+#: ../views/typesense_convert.pt:28
+#: ../views/typesense_reindex_collection.pt:28
+msgid "Collection"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:93
+msgid "Connection success, Typesense is healthy."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:71
+msgid "Connection timeout in seconds. It is passed straight to the client; the old default of 300 was documented as milliseconds but used as a five minute timeout."
+msgstr ""
+
+#: ../views/typesense_convert.pt:25
+msgid "Conversion complete"
+msgstr ""
+
+#: ../views/typesense_convert.pt:52
+msgid "Convert Catalog"
+msgstr ""
+
+#: ../views/typesense_convert.pt:10
+msgid "Convert Catalog to Typesense"
+msgstr ""
+
+#: ../views/typesense_convert.pt:32
+#: ../views/typesense_reindex_collection.pt:36
+msgid "Documents indexed"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:59
+msgid "For Typesense Cloud or other external setups use https!"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:117
+msgid "Health check interval (seconds)"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:166
+msgid "Highlight"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:189
+msgid "Highlight end tag"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:200
+msgid "Highlight fields"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:212
+msgid "Highlight snippet length"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:178
+msgid "Highlight start tag"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:120
+msgid "How long a node stays marked unhealthy before it is tried again."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:109
+msgid "How long to wait between retries."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:215
+msgid "How many characters of snippet to keep per result."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:243
+msgid "How many documents one bulk import request carries during a reindex or a sync. Bigger batches mean fewer round trips over the whole site and more memory per request; lower it on a site whose documents carry a lot of extracted file text."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:226
+msgid "How many results one search request fetches. Results are cached in blocks of this size, so a page of results beyond the first block costs a second request. Raising it past what a result page shows only transfers documents nobody asked for. Typesense refuses more than 250."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:98
+msgid "How many times a failed request is retried before giving up."
+msgstr ""
+
+#: ../views/typesense_indexes.pt:52
+msgid "Index"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:10
+msgid "Indexes in Typesense"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:150
+msgid "Indexes that Typesense answers"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:240
+msgid "Indexing batch size"
+msgstr ""
+
+#: ../configure.zcml:28
+msgid "Installs the plone.typesense add-on."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:192
+msgid "Markup put after each matched term in a result snippet."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:181
+msgid "Markup put before each matched term in a result snippet."
+msgstr ""
+
+#: ../views/typesense_sync.pt:36
+msgid "Missing / outdated / indexed"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:83
+msgid "Move to Typesense"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:20
+msgid "Name of Typesense collection"
+msgstr ""
+
+#: ../global_utilities/typesense.py:202
+msgid "No Typesense API key(s) configured"
+msgstr ""
+
+#: ../global_utilities/typesense.py:251
+msgid "Not Found - The requested resource is not found."
+msgstr ""
+
+#: ../views/typesense_indexes.pt:55
+msgid "Note"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:34
+msgid "Nothing had to be changed."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:95
+msgid "Number of retries"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:86
+msgid "One node per line as host:port:protocol. The client fails over between all nodes, so list the rest of the cluster here."
+msgstr ""
+
+#: ../views/typesense_convert.pt:18
+#: ../views/typesense_indexes.pt:18
+#: ../views/typesense_sync.pt:18
+msgid "Operation failed"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:258
+msgid "Optional. A search-only key is required by @@typesense-scoped-search-key, which hands browser clients a key scoped to their own permissions. Never put the admin key here."
+msgstr ""
+
+#: ../views/typesense_sync.pt:44
+msgid "Orphans / deleted"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:153
+msgid "Queries with one of these indexes go to Typesense, one name per line. @@typesense-indexes also removes their data from portal_catalog."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:269
+msgid "Raise search exceptions"
+msgstr ""
+
+#: ../views/typesense_indexes.py:57
+msgid "Recommended: saves the most space and makes saving faster."
+msgstr ""
+
+#: ../views/typesense_reindex_collection.pt:53
+msgid "Reindex"
+msgstr ""
+
+#: ../views/typesense_reindex_collection.pt:25
+msgid "Reindex complete"
+msgstr ""
+
+#: ../views/typesense_reindex_collection.pt:18
+msgid "Reindex failed"
+msgstr ""
+
+#: ../views/typesense_reindex_collection.pt:10
+msgid "Reindex the Typesense collection"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:106
+msgid "Retry interval (seconds)"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:47
+msgid "Save"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:223
+msgid "Search page size"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:51
+msgid "Select"
+msgstr ""
+
+#: ../views/typesense_reindex_collection.pt:43
+msgid "Sends every catalogued object to a new collection. Searches use the old one until all documents are there."
+msgstr ""
+
+#: ../views/typesense_indexes.py:59
+msgid "Stays in the catalog: Plone needs it to protect content at any time."
+msgstr ""
+
+#: ../views/typesense_sync.pt:25
+msgid "Synchronization complete"
+msgstr ""
+
+#: ../views/typesense_sync.pt:66
+msgid "Synchronize"
+msgstr ""
+
+#: ../views/base.py:50
+msgid "The Typesense integration is disabled. Enable it in the Typesense control panel first."
+msgstr ""
+
+#: ../views/typesense_indexes.pt:31
+msgid "The catalog answers for these indexes again:"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:130
+msgid "The fields come from the indexes of portal_catalog. Add options here, such as a facet, a language for stemming, or fields of your own. Saving a change rebuilds the collection."
+msgstr ""
+
+#: ../views/typesense_convert.pt:41
+msgid "This builds a new Typesense collection from the Plone catalog, which then replaces the existing one. Searches use the existing one until then. It may take a long time for large sites."
+msgstr ""
+
+#: ../views/typesense_indexes.pt:53
+msgid "Type"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:26
+msgid "Typesense Admin API key"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:45
+#: ../profiles/default/controlpanel.xml
+msgid "Typesense Controlpanel"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:32
+msgid "Typesense Host"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:44
+msgid "Typesense Port"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:56
+msgid "Typesense Protocol"
+msgstr ""
+
+#: ../views/typesense_sync.pt:10
+msgid "Typesense Synchronization"
+msgstr ""
+
+#: ../views/typesense_indexes.pt:27
+msgid "Typesense answers for these indexes now:"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:95
+msgid "Typesense answers, but it is not healthy."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:68
+msgid "Typesense connection timeout"
+msgstr ""
+
+#: ../views/typesense_sync.pt:32
+msgid "Typesense documents"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:70
+msgid "Typesense error: ${error}"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:72
+msgid "Typesense has ${indexed} of ${count} documents."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:14
+msgid "Typesense integration enabled"
+msgstr ""
+
+#: ../views/typesense_indexes.py:33
+msgid "Typesense lacks ${count} documents. Rebuild the collection first."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:255
+msgid "Typesense search-only API key"
+msgstr ""
+
+#: ../global_utilities/typesense.py:256
+msgid "Unable to connect :"
+msgstr ""
+
+#: ../global_utilities/typesense.py:254
+msgid "Unauthorized - Your API key is wrong."
+msgstr ""
+
+#: ../configure.zcml:37
+msgid "Uninstalls the plone.typesense add-on."
+msgstr ""
+
+#: ../views/typesense_convert.pt:40
+msgid "Warning"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/controlpanel.py:203
+msgid "Which fields Typesense returns snippets for. One per line."
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:103
+msgid "choose indexes"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:98
+msgid "clear and rebuild"
+msgstr ""
+
+#: ../configure.zcml:28
+msgid "plone.typesense"
+msgstr ""
+
+#: ../configure.zcml:37
+msgid "plone.typesense (uninstall)"
+msgstr ""
+
+#: ../upgrades/4.zcml:11
+msgid "plone.typesense: upgrade to 4"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:85
+msgid "test connection"
+msgstr ""

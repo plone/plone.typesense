@@ -1,0 +1,177 @@
+# Searching Typesense from the browser
+
+A browser can search Typesense directly, without waiting for Plone. It needs a key from Plone. With
+this key each user can only find items that a search in Plone shows them as well.
+
+## Setup
+
+1. Create a key that can only search. Typesense refuses keys for users that are made from an admin
+   key.
+
+   ```sh
+   curl https://search.example.com/keys -H "X-TYPESENSE-API-KEY: $ADMIN_KEY" -d '{
+     "description": "Search from the browser",
+     "actions": ["documents:search"],
+     "collections": ["content", "content-.*"]
+   }'
+   ```
+
+   Replace `content` with the name of your collection.
+2. Enter it as "Typesense search-only API key" in the control panel.
+3. Browsers have to reach Typesense, with HTTPS if the site uses it. Start it with
+   `--enable-cors=true --cors-domains=https://www.example.com`, the addresses of your site. The admin
+   key must stay in Plone.
+
+## Searching
+
+```js
+const { key, collection } = await (
+  await fetch(`${portalUrl}/@@typesense-scoped-search-key`)
+).json();
+const query = new URLSearchParams({ q: "informatik", query_by: "Title,SearchableText" });
+const { hits } = await (
+  await fetch(`https://search.example.com/collections/${collection}/documents/search?${query}`, {
+    headers: { "X-TYPESENSE-API-KEY": key },
+  })
+).json();
+```
+
+Get a new key before `expires_at`, and after the user has logged in or out.
+
+Typesense also finds words with typos. For the same matches as in Plone, set `prefix=false`,
+`num_typos=0` and `drop_tokens_threshold=0`.
+
+## What the key allows
+
+Plone writes these parameters into the key and signs it. Typesense applies them to every search,
+whatever else the browser asks for.
+
+- **Items:** the roles, groups and local roles from `allowedRolesAndUsers`, and the publication
+  dates unless the user may see inactive content. This is the filter of
+  `portal_catalog.searchResults`. Like there, "Access contents information" decides, not "View".
+- **Fields of the hits:** the metadata columns of `portal_catalog`, as far as the collection has
+  such a field. The full text is not one of them.
+- **Text snippets:** as set for highlighting in the control panel, none by default.
+- **15 minutes:** a user who leaves a group can use the old key that long, and content that expires
+  stays visible that long. Changed permissions of an item count immediately.
+
+A user can find out whether another user or group, whose id they know, may see an item that they
+see themselves. They cannot list these users and groups.
+
+## Fields with a read permission
+
+The key limits which items a user finds. It cannot limit which fields a search uses: with
+`filter_by=salary:9*` a browser could guess a value digit by digit, even if no hit shows it. A join
+with a second collection has the same problem.
+
+Typesense therefore does not get fields with their own read permission, such as
+
+```python
+directives.read_permission(salary="cmf.ReviewPortalContent")
+```
+
+- The value is also missing in `SearchableText` and all other indexes. The indexers read a copy of
+  the item without it, so this includes your own indexers.
+- If `SearchableText` has moved to Typesense, nobody finds an item by the text in such a field any
+  more.
+- If a behavior keeps the value in a storage of its own, Typesense does not get any text of that
+  item. Attributes and annotations are no problem.
+- `zope2.View` and `zope.Public` do not count as a read permission here.
+
+Rebuild the collection after you add a read permission to a field. Before that, Typesense still has
+the old values.
+
+### Keep them out of portal_catalog
+
+The catalog of Plone does not check the read permission of a field either. `@search` shows a
+metadata column to everybody who finds the item, and an index lets everybody guess the value. So
+this package refuses private fields
+
+- that have an index or a metadata column,
+- that are marked as searchable while their type has the behavior `plone.textindexer`,
+- that an indexer reads for another index or column, or for `SearchableText`.
+
+```
+ExposedPrivateFields: portal_catalog must not have private fields. It does not check their read
+permission, so everybody who finds an item could read or guess them:
+- 'salary' of the content type 'person' (cmf.ReviewPortalContent): remove the index 'salary',
+  do not read it in my.addon.indexers.income for 'income'
+```
+
+| When | What happens |
+|---|---|
+| A profile of any package is imported, also by an upgrade step | The import fails, and Plone keeps nothing of it. |
+| The collection is rebuilt | The rebuild fails, and the old collection stays in use. |
+| Zope starts | The log has an error for each site. Zope starts anyway, because you need the site to remove the index. |
+
+The check looks at the content types and the catalog of the site as a whole, so it does not matter
+which package added which part. To find the mistake even earlier, call it in the tests of your
+package after its profile is installed:
+
+```python
+from plone.typesense.exposed_fields import check_private_fields
+
+def test_private_fields_stay_private(self):
+    check_private_fields()
+```
+
+- An index belongs to all content types. If another type has a public field with the same name,
+  rename one of them.
+- For indexers, the check reads the code of the function, class or method that Plone uses for the
+  content type. It follows calls within the same package. It cannot see what other packages read,
+  names that are put together at runtime, and code that goes through all fields of a schema. One
+  example is `image_scales` of Plone, which also describes the images of private fields.
+- It does not run when somebody adds an index in the Management Interface. The next start of Zope
+  reports it.
+
+### Indexers that may read a private field
+
+Sometimes the result of an indexer gives nothing private away. Then declare which fields it reads:
+
+```python
+from plone.indexer import indexer
+from plone.typesense.indexer_code import allow_private_fields
+
+@indexer(IPerson)
+@allow_private_fields("salary")
+def has_salary(obj):
+    return bool(obj.salary)
+```
+
+The check still refuses all other private fields in this indexer. Typesense gets the same result as
+`portal_catalog`. Without the declaration, an indexer that runs for Typesense never sees the value.
+
+### Showing them
+
+A hit names the private fields of its content type in `private_fields`, whether they have a value or
+not. The browser can ask Plone for the values of a whole page of hits:
+
+```js
+const uids = hits.map((hit) => hit.document)
+  .filter((item) => item.private_fields)
+  .map((item) => ["UID:list", item.UID]);
+if (uids.length) {
+  const { items } = await (
+    await fetch(`${portalUrl}/@private-fields?${new URLSearchParams(uids)}`, {
+      headers: { Accept: "application/json" },
+    })
+  ).json();
+}
+```
+
+```json
+{
+  "items": [
+    {
+      "@id": "https://www.example.com/jane",
+      "UID": "5f2c…",
+      "private_fields": ["grade", "salary"],
+      "salary": "93500"
+    }
+  ]
+}
+```
+
+Plone checks the read permission of each field for each item. Here the user may read `salary`, but
+not `grade`. Items that the user may not see are missing. Send the login of the user along, as for
+every request to plone.restapi.

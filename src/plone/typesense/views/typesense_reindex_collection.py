@@ -1,15 +1,10 @@
 # -*- coding: utf-8 -*-
+"""Send every catalogued object to Typesense again."""
 
-# from plone.typesense import _
-# from Products.Five.browser.pagetemplatefile import ViewPageTemplateFile
-from Products.CMFCore.interfaces import ICatalogAware
-from Products.Five.browser import BrowserView
-from zope.component import getUtility
 from zope.interface import Interface, implementer
 
-from plone import api
-from plone.typesense import log
-from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense import maintenance
+from plone.typesense.views.base import MaintenanceView
 
 
 class ITypesenseReindexCollection(Interface):
@@ -17,24 +12,17 @@ class ITypesenseReindexCollection(Interface):
 
 
 @implementer(ITypesenseReindexCollection)
-class TypesenseReindexCollection(BrowserView):
+class TypesenseReindexCollection(MaintenanceView):
+    """Reindex the whole site into a new Typesense collection.
 
-    def __call__(self):
-        portal = api.portal.get()
-        ts_connector = getUtility(ITypesenseConnector)
-        # ts_client = ts_connector.get_client()
-        self.objects = []
-        batch_size = 100
+    Documents are extracted through the IndexProcessor, the same code path a
+    normal edit takes, and sent in batches of ``index_batch_size``.
+    """
 
-        def _index_object(obj, path):
-            if not ICatalogAware.providedBy(obj):
-                return
-            self.objects.append(obj)
-            if len(self.objects) >= batch_size:
-                ts_connector.index(self.objects)
-                self.objects = []
-            if len(self.objects) > 0:
-                ts_connector.index(self.objects)
+    def _run(self):
+        return self._guarded(lambda: maintenance.rebuild(self.connector))
 
-        portal.ZopeFindAndApply(portal, search_sub=True, apply_func=_index_object)
-        return self.index()
+    #: The template refers to this name.
+    @property
+    def reindex_results(self):
+        return self.results

@@ -18,4 +18,17 @@
       directory="static"
       />
 
+  <!--
+    A search endpoint that passes the query through untouched, unlike Plone's
+    @@search, which appends wildcards and splits terms in ways Typesense does
+    not expect.
+  -->
+  <browser:page
+      name="typesense-search"
+      for="*"
+      class=".search.TypesenseSearchView"
+      permission="zope2.View"
+      layer="plone.typesense.interfaces.IPloneTypesenseLayer"
+      />
+
 </configure>

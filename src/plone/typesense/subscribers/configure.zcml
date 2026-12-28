@@ -2,12 +2,14 @@
     xmlns="http://namespaces.zope.org/zope"
     i18n_domain="plone.typesense">
 
- <!-- -*- extra stuff goes here -*- -->
+  <subscriber
+      for="Products.GenericSetup.interfaces.IProfileImportedEvent"
+      handler=".check_private_fields.refuse_profile"
+      />
 
-  <subscriber for="plone.dexterity.interfaces.IDexterityContent
-                   zope.lifecycleevent.interfaces.IObjectModifiedEvent"
-              handler=".index_in_typesense.handler"
-              />
-
+  <subscriber
+      for="zope.processlifetime.IDatabaseOpenedWithRoot"
+      handler=".check_private_fields.report_at_startup"
+      />
 
 </configure>

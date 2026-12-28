@@ -1,0 +1,31 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:genericsetup="http://namespaces.zope.org/genericsetup"
+    i18n_domain="plone.typesense">
+
+  <genericsetup:registerProfile
+      name="4"
+      title="plone.typesense: upgrade to 4"
+      directory="4"
+      provides="Products.GenericSetup.interfaces.EXTENSION"
+      />
+
+  <genericsetup:upgradeSteps
+      source="3"
+      destination="4"
+      profile="plone.typesense:default">
+
+    <genericsetup:upgradeStep
+        title="Store exact values and bring back deleted text indexes"
+        description="Rebuilds the collection in Typesense, which takes a while on a large site."
+        handler=".v4.upgrade"
+        />
+
+    <genericsetup:upgradeDepends
+        title="Apply profile version 4"
+        import_profile="plone.typesense.upgrades:4"
+        />
+
+  </genericsetup:upgradeSteps>
+
+</configure>

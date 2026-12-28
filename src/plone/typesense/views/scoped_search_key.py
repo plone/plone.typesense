@@ -9,7 +9,11 @@ from zope.interface import Interface, implementer
 
 from plone.typesense import log
 from plone.typesense.interfaces import ITypesenseManager
-from plone.typesense.scoped_search import KEY_LIFETIME, generate_scoped_search_key
+from plone.typesense.scoped_search import (
+    KEY_LIFETIME,
+    OutdatedCollection,
+    generate_scoped_search_key,
+)
 from plone.typesense.utils import get_settings
 
 
@@ -45,6 +49,10 @@ class ScopedSearchKeyView(BrowserView):
         expires_at = int(time.time()) + KEY_LIFETIME
         try:
             key = generate_scoped_search_key(search_api_key, collection, expires_at=expires_at)
+        except OutdatedCollection as error:
+            log.error("Browsers get no search keys: %s", error)
+            response.setStatus(503)
+            return json.dumps({"error": str(error)})
         except Exception:  # NOQA W0703 - no key is better than one that finds too much
             log.exception("Could not generate a scoped search key.")
             response.setStatus(500)

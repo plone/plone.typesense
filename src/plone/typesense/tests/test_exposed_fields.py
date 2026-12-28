@@ -1,5 +1,8 @@
 """Private fields in portal_catalog are a mistake that developers have to hear about."""
 
+import json
+from unittest import mock
+
 from Acquisition import aq_base
 from plone import api
 from plone.app.contenttypes.interfaces import IImage
@@ -12,7 +15,8 @@ from plone.indexer.interfaces import IIndexer
 from Products.PluginIndexes.FieldIndex.FieldIndex import FieldIndex
 from Products.PluginIndexes.KeywordIndex.KeywordIndex import KeywordIndex
 from Products.ZCatalog.interfaces import IZCatalog
-from zope.component import adapter, getGlobalSiteManager
+from ZODB.POSException import ConflictError
+from zope.component import adapter, getGlobalSiteManager, getMultiAdapter
 from zope.event import notify
 from zope.interface import implementer
 from zope.processlifetime import DatabaseOpenedWithRoot
@@ -21,7 +25,10 @@ import transaction
 
 from plone.typesense import maintenance
 from plone.typesense.exposed_fields import ExposedPrivateFields, check_private_fields
+from plone.typesense.global_utilities.typesense import TypesenseUnavailable
 from plone.typesense.indexer_code import allow_private_fields
+from plone.typesense.services.typesense import TypesenseConvert, TypesenseRebuild
+from plone.typesense.tests.test_end_to_end_indexing import PREFIX
 from plone.typesense.tests.test_read_permissions import MODEL, IAudit, PersonBase
 
 PROFILE = "plone.typesense:default"
@@ -244,6 +251,41 @@ class TestWhenItIsChecked(ExposedFieldsBase):
             maintenance.rebuild(self.connector)
         self.assertEqual(before, self.connector.get_client().collections.retrieve())
 
+    def get_collections(self):
+        return dict(self.server.aliases), sorted(self.server.collections)
+
+    def test_every_other_way_to_rebuild_fails_and_keeps_the_collection(self):
+        transaction.commit()
+        setup = api.portal.get_tool("portal_setup")
+
+        def upgrade():
+            setup.setLastVersionForProfile(PROFILE, "3")
+            setup.upgradeProfile(PROFILE)
+
+        for repair in (maintenance.reindex_site, self.catalog.clearFindAndRebuild, upgrade):
+            before = self.get_collections()
+            records = len(self.indexes)
+            with self.subTest(repair), self.assertRaises(ExposedPrivateFields):
+                repair()
+            self.assertEqual(before, self.get_collections())
+            self.assertEqual(records, len(self.indexes))
+            transaction.abort()
+
+    def test_the_management_pages_and_services_tell_the_reason(self):
+        transaction.commit()
+        before = self.get_collections()
+        request = self.request.clone()
+        for name in ("typesense-convert", "typesense-reindex-collection"):
+            view = getMultiAdapter((self.portal, request), name=name)
+            with self.subTest(name):
+                self.assertIsNone(view._run())
+                self.assertIn("remove the index 'salary'", str(view.error))
+        for service in (TypesenseConvert, TypesenseRebuild):
+            with self.subTest(service):
+                answer = service(self.portal, request).reply()
+                self.assertIn("remove the index 'salary'", answer["error"]["message"])
+        self.assertEqual(before, self.get_collections())
+
     def test_this_package_can_be_uninstalled(self):
         applyProfile(self.portal, "plone.typesense:uninstall")
         self.assertIn("salary", self.indexes.indexes)
@@ -266,3 +308,104 @@ class TestWhenItIsChecked(ExposedFieldsBase):
 
     def _start(self):
         notify(DatabaseOpenedWithRoot(self.portal._p_jar.db()))
+
+
+class TestAFieldBecomesPrivate(ExposedFieldsBase):
+    """The way from a public field to a private one, on a site that is already searched."""
+
+    def setUp(self):
+        super().setUp()
+        self.fti = api.portal.get_tool("portal_types")["person"]
+        field = 'name="salary" type="zope.schema.TextLine"'
+        marked = f'{field} indexer:searchable="true"'
+        permission = '\n        security:read-permission="cmf.ReviewPortalContent"'
+        self.private = self.fti.model_source
+        self.private_but_searchable = self.private.replace(field, marked)
+        self.assertIn(field + permission, self.private)
+        self.fti.manage_changeProperties(
+            model_source=self.private.replace(field + permission, marked)
+        )
+        registry = getGlobalSiteManager()
+        registry.registerAdapter(income, name="income")
+        self.addCleanup(registry.unregisterAdapter, income, name="income")
+        for name in ("salary", "income"):
+            self.indexes.addIndex(name, FieldIndex(name))
+            self.catalog.addColumn(name)
+        self.person.salary = "geheim93"
+        self.person.reindexObject()
+        self.flush()
+        api.portal.set_registry_record(f"{PREFIX}.search_api_key", "search-key-12345")
+        maintenance.rebuild()
+        self.assertEqual("geheim93", self.document()["income"])
+        self.assertIn("geheim93", " ".join(self.document()["SearchableText"]))
+        self.assertEqual(200, self.get_key())
+
+    def make_private(self):
+        for name in ("salary", "income"):
+            self.indexes.delIndex(name)
+            self.catalog.delColumn(name)
+        self.fti.manage_changeProperties(model_source=self.private)
+        self.flush()
+
+    def get_key(self):
+        response = self.request.response
+        response.setStatus(200)
+        answer = json.loads(self.portal.restrictedTraverse("@@typesense-scoped-search-key")())
+        self.assertEqual(response.getStatus() == 200, "key" in answer)
+        return response.getStatus()
+
+    def test_browsers_get_no_key_until_the_values_are_gone(self):
+        self.fti.manage_changeProperties(model_source=self.private_but_searchable)
+        self.flush()
+        self.assertEqual(503, self.get_key())
+
+        with self.assertRaises(ExposedPrivateFields):
+            maintenance.rebuild()
+        self.assertEqual("geheim93", self.document()["income"])
+        self.assertEqual(503, self.get_key())
+
+        self.make_private()
+        with (
+            mock.patch.object(self.connector, "index", side_effect=TypesenseUnavailable()),
+            self.assertRaises(TypesenseUnavailable),
+        ):
+            maintenance.rebuild()
+        transaction.abort()
+        self.assertEqual(503, self.get_key())
+
+        maintenance.rebuild()
+        self.assertEqual(200, self.get_key())
+        self.assertNotIn("geheim93", json.dumps(self.server.all_documents()))
+        self.assertIn("salary", self.document()["private_fields"])
+
+    def test_the_catalog_forgets_the_values_as_well(self):
+        self.make_private()
+        self.assertEqual(1, len(self.catalog(SearchableText="jane")))
+        self.catalog.clearFindAndRebuild()
+        self.flush()
+        (brain,) = self.catalog(getId="jane")
+        self.assertFalse({"salary", "income"} & {*brain.__record_schema__})
+        self.assertEqual([], [*self.catalog._old_searchResults(SearchableText="geheim93")])
+        self.assertEqual(200, self.get_key())
+
+    def test_a_collection_of_an_older_version(self):
+        del self.catalog._typesense_private_fields
+        self.assertEqual(503, self.get_key())
+        maintenance.rebuild()
+        self.assertEqual(200, self.get_key())
+
+    def test_a_conflict_during_the_rebuild(self):
+        commit, calls = transaction.commit, []
+
+        def fail_once():
+            calls.append(1)
+            if len(calls) == 2:
+                raise ConflictError()
+            commit()
+
+        del self.catalog._typesense_private_fields
+        commit()
+        with mock.patch("plone.typesense.maintenance.transaction.commit", fail_once):
+            maintenance.rebuild()
+        self.flush()
+        self.assertEqual(200, self.get_key())

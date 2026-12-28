@@ -39,6 +39,8 @@ from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import exact_key
 from plone.typesense.mapping import MappingAdapter
+from plone.typesense.read_permissions import get_private_fields
+from plone.typesense.read_permissions import remember_removed_fields
 from plone.typesense.scoped_search import _generate_scoped_key
 from plone.typesense.scoped_search import generate_scoped_search_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
@@ -418,6 +420,8 @@ class TestScopedKey(RealTypesenseBase):
         })
         self.addCleanup(lambda: self.admin.keys[self.parent["id"]].delete())
         self.set_registry(search_api_key=self.parent["value"])
+        maintenance.reindex_site()
+        self.flush()
 
     def tearDown(self):
         login(self.portal, TEST_USER_NAME)
@@ -556,6 +560,18 @@ class TestScopedKey(RealTypesenseBase):
             with self.assertRaises(typesense.exceptions.RequestUnauthorized):
                 self.hits(self.browser(key))
 
+    def test_deleting_the_search_key_locks_out_all_browsers(self):
+        parent = self.admin.keys.create({
+            "description": "plone.typesense test",
+            "actions": ["documents:search"],
+            "collections": [".*"],
+        })
+        browser = self.browser(generate_scoped_search_key(parent["value"], self.collection_name))
+        self.assertTrue(self.hits(browser))
+        self.admin.keys[parent["id"]].delete()
+        with self.assertRaises(typesense.exceptions.RequestUnauthorized):
+            self.hits(browser)
+
     def test_a_hit_has_the_metadata_columns_of_the_catalog(self):
         (hit,) = self.hits(q="public")
         document = hit["document"]
@@ -598,6 +614,8 @@ class TestPrivateFieldsInTheBrowser(RealTypesenseBase):
             self.portal, "person", id="jane", title="Jane", motto="carpe", salary="geheim93"
         )
         self.flush()
+        # A rebuild would refuse the index "salary", but these documents never had the value.
+        remember_removed_fields(self.catalog, get_private_fields())
 
     def test_a_hit_names_them_and_nobody_can_guess_them(self):
         keys = self.connector.get_client().keys

@@ -17,6 +17,10 @@ from plone.typesense.utils import REGISTRY_PREFIX, get_ts_only_indexes
 PLONE_TEXT_INDEXES = ("Title", "Description", "SearchableText")
 
 
+#: Plone updates permissions with a search by path, and must hide content without Typesense, too.
+STAYS_IN_THE_CATALOG = ("UID", "path", "allowedRolesAndUsers", "effectiveRange")
+
+
 class MissingDocuments(ValueError):
     """Typesense does not have all documents of portal_catalog."""
 
@@ -50,19 +54,24 @@ def is_replaceable(catalog, name):
     return index is not None and not isinstance(index, TGopipIndex)
 
 
-def replace_indexes(names):
+def replace_indexes(names, is_experiment=False):
     """Drop the data of indexes in portal_catalog, Typesense answers their queries from now on.
 
-    ``path``, ``UID``, ``allowedRolesAndUsers`` and ``effectiveRange`` are possible, but only for
-    experiments: Plone cannot update permissions then while Typesense is down.
-
     Raises ``ValueError`` and changes nothing if Typesense cannot do that yet.
+
+    :param is_experiment: also accept the indexes in ``STAYS_IN_THE_CATALOG``. Plone cannot update
+        permissions then while Typesense is down.
     """
     catalog = api.portal.get_tool("portal_catalog")
     names = set(names) - replaced_indexes(catalog)
     if not names:
         return []
-    impossible = sorted(name for name in names if not is_replaceable(catalog, name))
+    impossible = sorted(
+        name
+        for name in names
+        if not is_replaceable(catalog, name)
+        or (name in STAYS_IN_THE_CATALOG and not is_experiment)
+    )
     if impossible:
         raise ValueError(f"Typesense cannot replace these indexes: {', '.join(impossible)}")
     missing = dict(maintenance.catalog_documents()).keys() - maintenance.typesense_uids()

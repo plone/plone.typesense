@@ -28,7 +28,9 @@ from plone.typesense.queueprocessor import get_version
 from plone.typesense.queueprocessor import IndexProcessor
 from plone.typesense.queueprocessor import remember_unsent
 from plone.typesense.queueprocessor import remember_viewable
+from plone.typesense.read_permissions import get_private_fields
 from plone.typesense.read_permissions import is_viewable
+from plone.typesense.read_permissions import remember_removed_fields
 from Products.CMFCore.indexing import processQueue
 from transaction import TransactionManager
 from ZODB.POSException import ConflictError
@@ -174,7 +176,9 @@ def reindex_site(connector=None, before=None):
     ``before`` is portal_catalog before this transaction has rebuilt it.
 
     :returns: a result dict for the views and services to render.
+    :raises ExposedPrivateFields: if portal_catalog has a private field.
     """
+    check_private_fields()
     connector = connector or get_connector()
     catalog = api.portal.get_tool("portal_catalog")
     before = catalog if before is None else before
@@ -198,6 +202,7 @@ def reindex_site(connector=None, before=None):
     }
     failed = {**documents.unreadable, **changed, **late}
     _settle(catalog, [*get_unsent(catalog)], failed, documents.viewable)
+    remember_removed_fields(catalog, get_private_fields())
     connector.delete(late)
     log.info(
         "Reindexed %d of %d catalogued objects into '%s'.",
@@ -215,19 +220,19 @@ def reindex_site(connector=None, before=None):
 
 
 def rebuild(connector=None):
-    """Reindex the site, and then repeat what others have changed during that time.
-
-    Developers have to rebuild after they make a field private, so it is checked here.
-    """
+    """Reindex the site, and then repeat what others have changed during that time."""
+    # Nothing is saved if the site has to be corrected first.
     check_private_fields()
     # This keeps changed settings, and the values are as recent as possible.
     transaction.commit()
     result = reindex_site(connector)
+    removed_fields = get_private_fields()
     try:
         transaction.commit()
     except ConflictError:
         log.info("Others have changed portal_catalog, the synchronization compares it again.")
         transaction.abort()
+        remember_removed_fields(api.portal.get_tool("portal_catalog"), removed_fields)
     return {**result, "failed": synchronize(connector)["failed"]}
 
 

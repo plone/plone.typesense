@@ -99,8 +99,31 @@ directives.read_permission(salary="cmf.ReviewPortalContent")
 - `zope.Public` does not count as a read permission here, and `zope2.View` only for
   [items that not everybody may view](#items-that-only-some-may-view).
 
-Rebuild the collection after you add a read permission to a field. Before that, Typesense still has
-the old values.
+### When a public field becomes private
+
+Typesense, `portal_catalog` and keys that browsers already have still know the old values. Plone
+notices the new read permission and gives browsers no more keys (`503`) until a rebuild has
+succeeded. A rebuild that fails changes nothing about that. The same applies to a collection that
+an older version of this package has built.
+
+1. Delete the search-only key in Typesense if nobody may use an old key for up to 15 minutes. This
+   locks out all browsers at once.
+
+   ```sh
+   curl https://search.example.com/keys/$KEY_ID -X DELETE -H "X-TYPESENSE-API-KEY: $ADMIN_KEY"
+   ```
+
+2. Install the new schema, together with an upgrade step that removes the index, the metadata
+   column and the searchable mark of the field. The import fails if something is left.
+3. Run "Clear and Rebuild" of `portal_catalog` in the Management Interface. It removes the old
+   values from the full text and from the metadata, and also fills a new collection in Typesense.
+   The old collection is deleted.
+4. Search for an old value in Plone. If nothing is found, create a new search-only key and enter it
+   in the control panel.
+
+Until step 3 is done, a search in Plone can still find the item by the old value, as in any Plone
+site. Close the site for visitors if that is not acceptable. Backups and snapshots of Typesense
+also keep the old values.
 
 ### Keep them out of portal_catalog
 
@@ -122,7 +145,7 @@ permission, so everybody who finds an item could read or guess them:
 | When | What happens |
 |---|---|
 | A profile of any package is imported, also by an upgrade step | The import fails, and Plone keeps nothing of it. |
-| The collection is rebuilt | The rebuild fails, and the old collection stays in use. |
+| The collection or `portal_catalog` is rebuilt, by hand, by Python code or by an upgrade step | The rebuild fails before it changes anything, and the old collection stays in use. |
 | Zope starts | The log has an error for each site. Zope starts anyway, because you need the site to remove the index. |
 
 The check looks at the content types and the catalog of the site as a whole, so it does not matter
@@ -139,9 +162,13 @@ def test_private_fields_stay_private(self):
 - An index belongs to all content types. If another type has a public field with the same name,
   rename one of them.
 - For indexers, the check reads the code of the function, class or method that Plone uses for the
-  content type. It follows calls within the same package. It cannot see what other packages read,
-  names that are put together at runtime, and code that goes through all fields of a schema. One
-  example is `image_scales` of Plone, which also describes the images of private fields.
+  content type. It follows functions and classes of the same package, also in the form
+  `helpers.read_salary(obj)`. It cannot see what other packages read, what a function imports
+  itself, methods of other objects, names that are put together at runtime, and code that goes
+  through all fields of a schema. One example is `image_scales` of Plone, which also describes the
+  images of private fields.
+- The check is only a warning for developers. What Typesense gets does not depend on it, because
+  the indexers never see the values.
 - It does not run when somebody adds an index in the Management Interface. The next start of Zope
   reports it.
 

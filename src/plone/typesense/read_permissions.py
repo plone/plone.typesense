@@ -34,6 +34,9 @@ PUBLIC = "zope.Public"
 #: Usually everybody who finds an item has this permission as well, see ``is_viewable``.
 VIEW = "zope2.View"
 
+#: portal_catalog keeps the private fields here that the documents of the collection do not have.
+REMOVED_FIELDS = "_typesense_private_fields"
+
 #: The field of a Typesense document that names the private fields of its item.
 PRIVATE_FIELDS = "private_fields"
 
@@ -93,17 +96,38 @@ def get_restricted_fields(obj):
     return fields
 
 
+def get_private_fields():
+    """Return pairs of a content type and the name of a field with a read permission."""
+    return {
+        (fti.getId(), name)
+        for fti in api.portal.get_tool("portal_types").objectValues()
+        if IDexterityFTI.providedBy(fti)
+        for _schema, name, _permission in restricted_fields(get_schemata_for_type(fti.getId()))
+    }
+
+
 def get_restricted_names():
     """Return the names of all fields with a read permission, of all content types.
 
     An index with such a name stays in portal_catalog.
     """
-    return {
-        name
-        for fti in api.portal.get_tool("portal_types").objectValues()
-        if IDexterityFTI.providedBy(fti)
-        for _schema, name, _permission in restricted_fields(get_schemata_for_type(fti.getId()))
-    }
+    return {name for _portal_type, name in get_private_fields()}
+
+
+def are_private_fields_removed(catalog):
+    """Return whether the collection was built with the read permissions that fields have now.
+
+    Otherwise it can still have the values of a field that was public then.
+    """
+    removed = getattr(aq_base(catalog), REMOVED_FIELDS, None)
+    return removed is not None and get_private_fields() <= {*removed}
+
+
+def remember_removed_fields(catalog, fields):
+    """Remember the private fields that the documents of a new collection do not have."""
+    fields = tuple(sorted(fields))
+    if getattr(aq_base(catalog), REMOVED_FIELDS, None) != fields:
+        setattr(catalog, REMOVED_FIELDS, fields)
 
 
 def without_restricted_fields(obj, allowed=frozenset()):

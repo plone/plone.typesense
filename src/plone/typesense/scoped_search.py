@@ -15,11 +15,21 @@ import time
 
 from plone import api
 from plone.typesense.interfaces import ITypesenseManager
+from plone.typesense.read_permissions import are_private_fields_removed
 from plone.typesense.read_permissions import PRIVATE_FIELDS
 
 
 #: How long a key is valid, in seconds. A user who leaves a group keeps the access that long.
 KEY_LIFETIME = 15 * 60
+
+
+class OutdatedCollection(Exception):
+    """The collection can have values that have become private since the last rebuild."""
+
+    def __init__(self):
+        super().__init__(
+            "Fields have become private since the last rebuild. Rebuild the collection first."
+        )
 
 
 def get_result_fields():
@@ -37,7 +47,11 @@ def get_search_params(collection_name, expires_at):
     """Return the parameters for all searches of the current user.
 
     The filter is the one of ``portal_catalog.searchResults``: roles, groups and publication dates.
+
+    :raises OutdatedCollection: if the browser could read or guess values that are private now.
     """
+    if not are_private_fields_removed(api.portal.get_tool("portal_catalog")):
+        raise OutdatedCollection()
     manager = getUtility(ITypesenseManager)
     return {
         # Typesense 30 never answers if a browser wants to highlight a field without an index.
@@ -83,6 +97,7 @@ def generate_scoped_search_key(search_api_key, collection_name, user=None, expir
     :param expires_at: When the key expires, in seconds since the epoch
     :returns: scoped API key string
     :raises ValueError: if search_api_key is empty
+    :raises OutdatedCollection: if the collection has to be rebuilt first
     """
     if not search_api_key:
         raise ValueError("A search-only API key is required to generate scoped keys")

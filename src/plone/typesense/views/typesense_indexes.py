@@ -5,15 +5,13 @@ from plone.typesense import _
 from plone.typesense.catalogindex import replaced_indexes
 from plone.typesense.replacement import (
     PLONE_TEXT_INDEXES,
+    STAYS_IN_THE_CATALOG,
     MissingDocuments,
     is_replaceable,
     replace_indexes,
     restore_indexes,
 )
 from plone.typesense.views.base import MaintenanceView
-
-#: Plone updates permissions with a search by path, and must hide content without Typesense, too.
-STAYS_IN_THE_CATALOG = ("UID", "path", "allowedRolesAndUsers", "effectiveRange")
 
 
 class TypesenseIndexes(MaintenanceView):

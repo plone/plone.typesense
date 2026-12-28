@@ -32,6 +32,7 @@
   The button "clear and rebuild" works.
 - `@@typesense-search` only shows what the user may see. It takes nothing but indexes, sorting and
   batching from the browser. Before, everybody could find expired content with `show_inactive`.
+- `replace_indexes` refuses the indexes that protect content, also in Python code.
 - With a key from `@@typesense-scoped-search-key` a browser only finds what its user finds in Plone.
   The key now respects publication dates, expires after 15 minutes, works for one collection only
   and must not be cached. Hits have the metadata columns of `portal_catalog`. Before, every hit had
@@ -47,7 +48,10 @@
 - Refuse fields with a read permission that have an index or a metadata column in `portal_catalog`,
   that are searchable, or that an indexer reads. The import of a profile and the rebuild fail, and
   the start of Zope logs an error. Remove such indexes and columns before you update, and mark
-  indexers whose result gives nothing private away with `allow_private_fields`.
+  indexers whose result gives nothing private away with `allow_private_fields`. Every rebuild
+  checks this now, also "Clear and Rebuild" of `portal_catalog` and the upgrade step.
+- Browsers get no keys after a field has become private, or after an update from an older version,
+  until the collection has been rebuilt.
 - Ask for all criteria of a query in one request, and count the values of an index in memory.
 - Find phrases in long files. Typesense forgets the positions of all words after the first 65,535,
   so `SearchableText` is sent in parts now. The upgrade step to version 4 includes this change.

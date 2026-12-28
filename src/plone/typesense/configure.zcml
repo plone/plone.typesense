@@ -108,4 +108,6 @@
       />
   <include package=".upgrades" />
 
+  <include package=".subscribers" />
+
 </configure>

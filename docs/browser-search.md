@@ -72,11 +72,6 @@ directives.read_permission(salary="cmf.ReviewPortalContent")
 
 - The value is also missing in `SearchableText` and all other indexes. The indexers read a copy of
   the item without it, so this includes your own indexers.
-- An index with the name of the field stays in `portal_catalog`. Plone still answers queries for
-  it, also together with a text search. Better do without such an index: the catalog of Plone does
-  not check the read permission, so anybody can guess the value with `@search`. The same goes for
-  private fields in `SearchableText`, and a metadata column shows the value to everybody who finds
-  the item.
 - If `SearchableText` has moved to Typesense, nobody finds an item by the text in such a field any
   more.
 - If a behavior keeps the value in a storage of its own, Typesense does not get any text of that
@@ -85,6 +80,42 @@ directives.read_permission(salary="cmf.ReviewPortalContent")
 
 Rebuild the collection after you add a read permission to a field. Before that, Typesense still has
 the old values.
+
+### Keep them out of portal_catalog
+
+The catalog of Plone does not check the read permission of a field either. `@search` shows a
+metadata column to everybody who finds the item, and an index lets everybody guess the value. So
+this package refuses private fields that have an index or a metadata column, or that are marked as
+searchable while their type has the behavior `plone.textindexer`:
+
+```
+ExposedPrivateFields: portal_catalog must not have private fields. It does not check their read
+permission, so everybody who finds an item could read or guess them:
+- 'salary' of the content type 'person' (cmf.ReviewPortalContent): remove the index 'salary'
+```
+
+| When | What happens |
+|---|---|
+| A profile of any package is imported, also by an upgrade step | The import fails, and Plone keeps nothing of it. |
+| The collection is rebuilt | The rebuild fails, and the old collection stays in use. |
+| Zope starts | The log has an error for each site. Zope starts anyway, because you need the site to remove the index. |
+
+The check looks at the content types and the catalog of the site as a whole, so it does not matter
+which package added which part. To find the mistake even earlier, call it in the tests of your
+package after its profile is installed:
+
+```python
+from plone.typesense.exposed_fields import check_private_fields
+
+def test_private_fields_stay_private(self):
+    check_private_fields()
+```
+
+- An index belongs to all content types. If another type has a public field with the same name,
+  rename one of them.
+- The check goes by names. It cannot see that an indexer called `income` reads the field `salary`.
+- It does not run when somebody adds an index in the Management Interface. The next start of Zope
+  reports it.
 
 ### Showing them
 

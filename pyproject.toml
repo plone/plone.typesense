@@ -83,6 +83,7 @@ author_email = "md@derico.de"
 content_types = []
 behaviors = []
 services = ["@private-fields"]
+subscribers = ["check_private_fields"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/plone/typesense/tests"]

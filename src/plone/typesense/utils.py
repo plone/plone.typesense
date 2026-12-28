@@ -2,6 +2,7 @@ from plone.registry.interfaces import IRegistry
 from Products.ZCatalog import ZCatalog
 from Products.ZCatalog.CatalogBrains import AbstractCatalogBrain
 from zope.component import getUtility
+from zope.component import queryUtility
 from plone.typesense import log
 from plone.typesense.controlpanels.typesense_controlpanel.controlpanel import (
     ITypesenseControlpanel,
@@ -33,6 +34,12 @@ def get_settings():
     except Exception:  # noQA
         settings = None
     return settings
+
+
+def is_installed() -> bool:
+    """Whether the current site has the settings of this package."""
+    registry = queryUtility(IRegistry)
+    return registry is not None and f"{REGISTRY_PREFIX}.enabled" in registry
 
 
 def get_ts_only_indexes() -> set:

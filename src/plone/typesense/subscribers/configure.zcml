@@ -1,0 +1,15 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    i18n_domain="plone.typesense">
+
+  <subscriber
+      for="Products.GenericSetup.interfaces.IProfileImportedEvent"
+      handler=".check_private_fields.refuse_profile"
+      />
+
+  <subscriber
+      for="zope.processlifetime.IDatabaseOpenedWithRoot"
+      handler=".check_private_fields.report_at_startup"
+      />
+
+</configure>

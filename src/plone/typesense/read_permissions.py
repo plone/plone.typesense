@@ -29,7 +29,7 @@ PRIVATE_FIELDS = "private_fields"
 _MISSING = object()
 
 
-def _restricted_fields(schemata):
+def restricted_fields(schemata):
     """Yield the schema, the name and the permission of each field with a read permission."""
     for schema in schemata:
         for name, permission in mergedTaggedValueDict(schema, READ_PERMISSIONS_KEY).items():
@@ -39,7 +39,7 @@ def _restricted_fields(schemata):
 
 def get_restricted_fields(obj):
     """Return the schema, the name and the permission of all fields with a read permission."""
-    return list(_restricted_fields(iterSchemata(obj))) if IDexterityContent.providedBy(obj) else []
+    return list(restricted_fields(iterSchemata(obj))) if IDexterityContent.providedBy(obj) else []
 
 
 def get_restricted_names():
@@ -51,7 +51,7 @@ def get_restricted_names():
         name
         for fti in api.portal.get_tool("portal_types").objectValues()
         if IDexterityFTI.providedBy(fti)
-        for _schema, name, _permission in _restricted_fields(iterSchemataForType(fti.getId()))
+        for _schema, name, _permission in restricted_fields(iterSchemataForType(fti.getId()))
     }
 
 

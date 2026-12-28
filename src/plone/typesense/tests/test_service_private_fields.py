@@ -1,7 +1,7 @@
 """GET @private-fields: a browser asks Plone for what Typesense does not have."""
 
 from plone import api
-from plone.app.testing import TEST_USER_NAME, TEST_USER_PASSWORD, applyProfile
+from plone.app.testing import TEST_USER_NAME, TEST_USER_PASSWORD
 from plone.testing.zope import Browser
 from plone.uuid.interfaces import IUUID
 from urllib.parse import urlencode
@@ -17,7 +17,7 @@ NAMES = ["grade", "notes", "remarks", "salary"]
 class TestPrivateFields(PersonBase):
     def setUp(self):
         super().setUp()
-        applyProfile(self.portal, "plone.restapi:default")
+        self.portal.manage_permission("plone.restapi: Use REST API", ["Anonymous"])
         password = {"password": TEST_USER_PASSWORD}
         for name in ("reviewer", "visitor"):
             api.user.create(username=name, email=f"{name}@example.com", **password)

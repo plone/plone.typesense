@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from itertools import islice
 from plone import api
 from plone.typesense import log
+from plone.typesense.exposed_fields import check_private_fields
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.global_utilities.typesense import TypesenseError
 from plone.typesense.indexes import epoch
@@ -167,7 +168,11 @@ def reindex_site(connector=None):
 
 
 def rebuild(connector=None):
-    """Reindex the site, and then repeat what others have changed during that time."""
+    """Reindex the site, and then repeat what others have changed during that time.
+
+    Developers have to rebuild after they make a field private, so it is checked here.
+    """
+    check_private_fields()
     result = reindex_site(connector)
     transaction.commit()
     synchronize(connector)

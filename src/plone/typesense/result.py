@@ -92,23 +92,20 @@ def _document_of(hit):
 
 def _snippets(hit):
     """Return the highlighted SearchableText fragments of a hit, if any."""
-    highlights = hit.get("highlight") or hit.get("highlights") or []
-    fragments = []
+    highlights = hit.get("highlights") or hit.get("highlight") or []
     if isinstance(highlights, dict):
-        entry = highlights.get("SearchableText") or {}
-        snippets = entry.get("snippets") or []
-        if not snippets and entry.get("snippet"):
-            snippets = [entry["snippet"]]
-        fragments.extend(snippets)
-    else:
-        for entry in highlights:
-            if not isinstance(entry, dict):
-                continue
-            if entry.get("field") not in (None, "SearchableText"):
-                continue
-            fragments.extend(entry.get("snippets") or [])
-            if not entry.get("snippets") and entry.get("snippet"):
-                fragments.append(entry["snippet"])
+        parts = highlights.get("SearchableText") or []
+        # The parts of a long text that do not match are listed as well.
+        highlights = [
+            part
+            for part in (parts if isinstance(parts, list) else [parts])
+            if part.get("matched_tokens", True)
+        ]
+    fragments = []
+    for entry in highlights:
+        if not isinstance(entry, dict) or entry.get("field") not in (None, "SearchableText"):
+            continue
+        fragments += entry.get("snippets") or filter(None, [entry.get("snippet")])
     return fragments
 
 

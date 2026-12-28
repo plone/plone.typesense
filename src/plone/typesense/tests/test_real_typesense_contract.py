@@ -36,6 +36,7 @@ from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import exact_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
 from plone.typesense.testing import real_typesense_available
+from plone.typesense.text import WORDS_PER_PART
 
 
 def _richtext(html):
@@ -461,6 +462,48 @@ class TestWritePath(RealTypesenseBase):
             self.flush()
         found = self.catalog(Title="word", sort_on="sortable_title")
         self.assertEqual([kept.getId()], [brain.getId for brain in found])
+
+
+class TestLongTexts(RealTypesenseBase):
+    """A PDF file can have more words than Typesense knows positions, those are 16 bit numbers."""
+
+    def setUp(self):
+        super().setUp()
+        # Only a word that is also in the first part of the text loses its later positions.
+        words = ["the" if number % 10 == 0 else f"w{number % 999}" for number in range(120_000)]
+        for position, word in ((11, "early"), (66_001, "late"), (119_991, "last")):
+            words[position] = word
+        # The first part of the text ends between two of these words.
+        self.edge = [f"edge{number}" for number in range(20)]
+        words[WORDS_PER_PART - 10 : WORDS_PER_PART + 10] = self.edge
+        self.make("long", "Long", body=" ".join(words))
+        self.flush()
+
+    def found(self, text):
+        return len(self.catalog(SearchableText=text))
+
+    def test_phrases_are_found_everywhere(self):
+        edges = [" ".join(self.edge[n : n + 2]) for n in range(19)]
+        for phrase in ("the early", "the late", "the last", *edges):
+            self.assertEqual(1, self.found(f'"{phrase}"'), phrase)
+        self.assertEqual(0, self.found('"early late"'))
+        self.assertEqual(0, self.found('the AND NOT "the last"'))
+
+    def test_words_from_different_parts_are_found_together(self):
+        for text in ("early last", '"the early" last', "early AND las*", "nothing OR last"):
+            self.assertEqual(1, self.found(text), text)
+        self.assertEqual(0, self.found("early AND NOT last"))
+
+    def test_the_text_can_change(self):
+        self.portal["long"].text = RichTextValue("<p>short now</p>", "text/html", "text/html")
+        self.portal["long"].reindexObject()
+        self.flush()
+        self.assertEqual((0, 1), (self.found("late"), self.found('"short now"')))
+
+    def test_a_snippet_comes_from_the_part_that_matches(self):
+        prefix = "plone.typesense.typesense_controlpanel"
+        api.portal.set_registry_record(f"{prefix}.highlight", True)
+        self.assertIn("<mark>last</mark>", self.catalog(SearchableText="last")[0].Description)
 
 
 class TestHighlighting(RealTypesenseBase):

@@ -231,13 +231,13 @@ class TestEnrichWithBlobText(unittest.TestCase):
         mock_get_blob_text.return_value = "blob content here"
         processor = IndexProcessor()
         obj = MagicMock()
-        index_data = {"SearchableText": "existing text"}
+        index_data = {"SearchableText": ["existing text"]}
 
         processor._enrich_with_blob_text(obj, index_data)
 
         self.assertEqual(
             index_data["SearchableText"],
-            "existing text blob content here",
+            ["existing text", "blob content here"],
         )
 
     @patch("plone.typesense.queueprocessor.get_searchable_blob_text")
@@ -251,7 +251,7 @@ class TestEnrichWithBlobText(unittest.TestCase):
 
         processor._enrich_with_blob_text(obj, index_data)
 
-        self.assertEqual(index_data["SearchableText"], "blob content")
+        self.assertEqual(index_data["SearchableText"], ["blob content"])
 
     @patch("plone.typesense.queueprocessor.get_searchable_blob_text")
     def test_no_change_when_no_blob_text(self, mock_get_blob_text):
@@ -260,11 +260,11 @@ class TestEnrichWithBlobText(unittest.TestCase):
         mock_get_blob_text.return_value = ""
         processor = IndexProcessor()
         obj = MagicMock()
-        index_data = {"SearchableText": "existing text"}
+        index_data = {"SearchableText": ["existing text"]}
 
         processor._enrich_with_blob_text(obj, index_data)
 
-        self.assertEqual(index_data["SearchableText"], "existing text")
+        self.assertEqual(index_data["SearchableText"], ["existing text"])
 
     @patch("plone.typesense.queueprocessor.get_searchable_blob_text")
     def test_handles_extraction_failure(self, mock_get_blob_text):
@@ -274,9 +274,9 @@ class TestEnrichWithBlobText(unittest.TestCase):
         processor = IndexProcessor()
         obj = MagicMock()
         obj.id = "test-obj"
-        index_data = {"SearchableText": "existing text"}
+        index_data = {"SearchableText": ["existing text"]}
 
         # Should not raise, should log and leave data unchanged
         processor._enrich_with_blob_text(obj, index_data)
 
-        self.assertEqual(index_data["SearchableText"], "existing text")
+        self.assertEqual(index_data["SearchableText"], ["existing text"])

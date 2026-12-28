@@ -42,7 +42,8 @@ class TestMapping(unittest.TestCase):
         fields = self.fields()
         for name in ("exact_portal_type", "exact_allowedRolesAndUsers", "path_parents"):
             self.assertEqual("int64[]", fields[name]["type"])
-        self.assertEqual("string", fields["SearchableText"]["type"])
+        self.assertEqual("string", fields["Title"]["type"])
+        self.assertEqual("string[]", fields["SearchableText"]["type"])
         self.assertEqual("int64[]", fields["start"]["type"])
         self.assertTrue(fields["sort_sortable_title"]["sort"])
         self.assertIn("effectiveRange1", fields)

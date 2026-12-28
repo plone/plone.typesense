@@ -20,6 +20,24 @@ def separate_words(text):
     return _OTHER_PUNCTUATION.sub(r"\1 ", unicodedata.normalize("NFKC", text))
 
 
+#: Typesense forgets the positions of all words after the first 65,535 of a text.  A PDF file can
+#: have more, so phrases in it are only found if the text is sent in parts.
+WORDS_PER_PART = 50_000
+
+#: The words a part repeats from the one before, for phrases that would be cut in two.
+REPEATED_WORDS = 50
+
+
+def split_long_text(text):
+    """Return ``text`` as a list of parts that are short enough for Typesense."""
+    starts = [word.start() for word in re.finditer(r"\w+", text)]
+    if len(starts) <= WORDS_PER_PART:
+        return [text]
+    firsts = range(0, len(starts) - REPEATED_WORDS, WORDS_PER_PART - REPEATED_WORDS)
+    ends = [*starts, len(text)]
+    return [text[starts[n] : ends[min(n + WORDS_PER_PART, len(starts))]] for n in firsts]
+
+
 def _decode(word):
     return word.decode("utf-8") if isinstance(word, bytes) else word
 

@@ -14,6 +14,8 @@ from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.text import separate_words
+from plone.typesense.text import split_long_text
 from plone.typesense.transactions import TransactionChanges
 from plone.uuid.interfaces import IUUID
 from Products.CMFCore.indexing import processQueue
@@ -180,10 +182,10 @@ class IndexProcessor(threading.local):
             return
         if not text:
             return
-        existing = index_data.get("SearchableText") or ""
-        if text in existing:
+        existing = index_data.get("SearchableText") or []
+        if any(text in part for part in existing):
             return
-        index_data["SearchableText"] = f"{existing} {text}".strip()
+        index_data["SearchableText"] = [*existing, *split_long_text(separate_words(text))]
 
     def wrap_object(self, obj):
         wrapped_object = None

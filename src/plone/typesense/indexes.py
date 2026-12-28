@@ -32,6 +32,7 @@ from plone.typesense.filters import TypesenseFilterBuilder
 from plone.typesense.interfaces import Unsupported
 from plone.typesense.text import TextSearch
 from plone.typesense.text import separate_words
+from plone.typesense.text import split_long_text
 
 
 MIN_INT64 = -(2**63)
@@ -547,8 +548,14 @@ class TGopipIndex(BaseIndex):
 class TZCTextIndex(BaseIndex):
     filter_query = False
 
+    @property
+    def has_parts(self):
+        """Whether the text is sent in parts: only SearchableText has the text of whole files."""
+        return self.index.id == "SearchableText"
+
     def get_schema(self):
-        return [{"name": self.field, "type": "string", "optional": True}]
+        kind = "string[]" if self.has_parts else "string"
+        return [{"name": self.field, "type": kind, "optional": True}]
 
     def get_value(self, obj):
         texts = []
@@ -559,7 +566,10 @@ class TZCTextIndex(BaseIndex):
 
     def get_fields(self, obj):
         text = self.get_value(obj)
-        return {} if text is None else {self.index.id: separate_words(text)}
+        if text is None:
+            return {}
+        text = separate_words(text)
+        return {self.index.id: split_long_text(text) if self.has_parts else text}
 
     def get_lexicon(self):
         return self.index.__of__(self.catalog).getLexicon()

@@ -20,6 +20,8 @@ from plone.typesense.indexes import NOTHING
 from plone.typesense.indexes import sort_key
 from plone.typesense.interfaces import Unsupported
 from plone.typesense.testing import PLONE_TYPESENSE_INTEGRATION_TESTING
+from plone.typesense.text import split_long_text
+from unittest import mock
 
 import json
 import pytz
@@ -143,6 +145,20 @@ class TestFields(IndexTestCase):
     def test_punctuation_that_typesense_would_drop_separates_words(self):
         fields = self.fields("Title", Title="L’eau „2020–2024“ e.g. m²")
         self.assertEqual("L’ eau „2020– 2024“ e.g. m2", fields["Title"])
+
+    def test_a_long_text_is_sent_in_parts(self):
+        words = [str(number) for number in range(7)]
+        with (
+            mock.patch("plone.typesense.text.WORDS_PER_PART", 4),
+            mock.patch("plone.typesense.text.REPEATED_WORDS", 1),
+        ):
+            for count, parts in ((0, [""]), (4, ["0 1 2 3"]), (7, ["0 1 2 3 ", "3 4 5 6"])):
+                self.assertEqual(parts, split_long_text(" ".join(words[:count])))
+            self.assertEqual(["0 1 2 3 ", "3 4!"], split_long_text("0 1 2 3 4!"))
+            text = self.fields("SearchableText", SearchableText=" ".join(words))
+            title = self.fields("Title", Title=" ".join(words))
+        self.assertEqual({"SearchableText": ["0 1 2 3 ", "3 4 5 6"]}, text)
+        self.assertEqual({"Title": "0 1 2 3 4 5 6"}, title)
 
     def test_all_values_can_be_sent_as_json(self):
         page = api.content.create(self.portal, "Document", "page", title="Page")

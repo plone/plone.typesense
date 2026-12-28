@@ -30,7 +30,8 @@
   in the ZMI.
 - Saving a changed collection name or schema rebuilds the collection. Before, it left an empty one.
   The button "clear and rebuild" works.
-- `@@typesense-search` only shows what the user may see.
+- `@@typesense-search` only shows what the user may see. It takes nothing but indexes, sorting and
+  batching from the browser. Before, everybody could find expired content with `show_inactive`.
 - With a key from `@@typesense-scoped-search-key` a browser only finds what its user finds in Plone.
   The key now respects publication dates, expires after 15 minutes, works for one collection only
   and must not be cached. Hits have the metadata columns of `portal_catalog`. Before, every hit had

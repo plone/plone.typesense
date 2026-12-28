@@ -38,6 +38,35 @@ of the large site shrinks to 543 MB, while every page takes 25 to 60 % longer, t
 renaming a folder three times as long. Plone uses the small indexes for the navigation and for
 listings, and in memory they are faster than any request.
 
+### Sites with large files
+
+The gain is much larger if Plone reads the text of PDF files, see [blob-indexing.md](blob-indexing.md).
+Measured on the smaller site with 300 more files: 200 German documents with 100 to 400 pages and
+100 papers, together 190 MB of text.
+
+| | Plone | 3 indexes |
+|---|---:|---:|
+| Database, packed | 310 MB | 69 MB |
+| Upload a file | 2,674 ms | 529 ms |
+| Written to the database by that | 32 MB | 119 KB |
+| Change the title of a file | 576 ms | 553 ms |
+| Written to the database by that | 25 MB | 37 KB |
+| Rename a folder with 20 files | 16.3 s | 5.2 s |
+| Delete a file | 1,393 ms | 184 ms |
+| Create a page | 65 ms | 41 ms |
+| Written to the database by that | 5.3 MB | 140 KB |
+| Change the text of a page | 47 ms | 50 ms |
+| Search page | 47 ms | 80 ms |
+| Live search | 5 ms | 56 ms |
+| `@search` | 5 ms | 172 ms |
+
+- **Searches that find many large files are slower.** Typesense loads the complete document of every
+  hit, which takes 3 to 4 ms for the text of a large file. `@search` loads 50 hits. Set "Bulk size"
+  to 25 in the control panel, that halves its time.
+- **Changing a text is slower for Typesense** than adding one. A new title also changes
+  `SearchableText`, and Typesense then indexes the text of the whole file again.
+- **Typesense needs more memory**, about 1 MB for each of these files.
+
 ## How to do it
 
 1. Set up the connection in the control panel and save. This fills the collection.
@@ -111,5 +140,6 @@ The scripts in `benchmarks/` measure a site with and without replaced indexes:
 zconsole run zope.conf benchmarks/index_sizes.py Plone
 zconsole run zope.conf benchmarks/queries.py Plone queries.json
 zconsole run zope.conf benchmarks/editing.py Plone editing.json   # changes content, use a copy
+zconsole run zope.conf benchmarks/files.py Plone folder/with/files files.json   # the same
 python benchmarks/pages.py http://localhost:8080/Plone admin:secret pages.json
 ```

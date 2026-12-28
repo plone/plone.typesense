@@ -25,6 +25,10 @@
   The button "clear and rebuild" works.
 - `@@typesense-search` only shows what the user may see.
 - Ask for all criteria of a query in one request, and count the values of an index in memory.
+- Find phrases in long files. Typesense forgets the positions of all words after the first 65,535,
+  so `SearchableText` is sent in parts now. The upgrade step to version 4 includes this change.
+- Split large import requests. The text of 100 PDF files in one request could take longer than the
+  timeout.
 - Add a German translation.
 - Indexing no longer shares its batch size with searching. The new
   `index_batch_size` control panel setting (default 100) decides how many

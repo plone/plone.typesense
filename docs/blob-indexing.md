@@ -36,6 +36,18 @@ transforms = api.portal.get_tool("portal_transforms")
 transforms._findPath("application/pdf", "text/plain")  # None means: no path
 ```
 
+Plone only registers a converter while it creates a site. If `pdftotext` was installed
+later, `portal_transforms` does not have it, and files are found by their title only. Add
+it once, and index the existing files again:
+
+```python
+transforms.manage_addTransform(
+    "pdf_to_text", "Products.PortalTransforms.transforms.pdf_to_text"
+)
+for brain in api.content.find(portal_type="File"):
+    brain.getObject().reindexObject(idxs=["SearchableText"])
+```
+
 ## 2. The `plone.typesense` fallback
 
 Where `portal_transforms` has no path — a PDF on a host without `pdftotext`, a

@@ -4,6 +4,7 @@ A Typesense search is a flat set of parameters: ``q`` is searched in the ``query
 ``filter_by`` is a boolean expression and ``sort_by`` a list like ``field:asc``.
 """
 
+from functools import cached_property
 from zope.interface import implementer
 
 from plone.typesense import log
@@ -11,6 +12,7 @@ from plone.typesense.indexes import get_index
 from plone.typesense.indexes import NOTHING
 from plone.typesense.interfaces import IQueryAssembler
 from plone.typesense.interfaces import Unsupported
+from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.utils import get_ts_only_indexes
 
 
@@ -45,6 +47,15 @@ class QueryAssembler:
         self.request = request
         self._sort_filters = []
 
+    @cached_property
+    def restricted_names(self):
+        return get_restricted_names()
+
+    def _get_index(self, name):
+        if name in self.restricted_names:
+            raise Unsupported(f"the read permission of the field {name}")
+        return get_index(self.catalog, name)
+
     def normalize(self, query):
         """Return the query without its Plone-only keys, and the ``sort_by`` for it.
 
@@ -60,7 +71,7 @@ class QueryAssembler:
         sort_by = []
         self._sort_filters = []
         for position, name in enumerate(fields):
-            index = get_index(self.catalog, name)
+            index = self._get_index(name)
             if index is None:
                 raise Unsupported(f"sorting by {name}")
             field, condition = index.get_sort(name)
@@ -98,7 +109,7 @@ class QueryAssembler:
 
     def _get_supported_index(self, name, query):
         indexes = self.catalog._catalog.indexes
-        index = get_index(self.catalog, name)
+        index = self._get_index(name)
         if index is None:
             raise Unsupported(f"the type of the index {name}")
         if any(key.startswith(f"{name}_") and key not in indexes for key in query):

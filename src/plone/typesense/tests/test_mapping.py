@@ -70,6 +70,13 @@ class TestMapping(unittest.TestCase):
         custom = {"fields": [{"name": "path_parents", "type": "string[]"}]}
         self.assertEqual("int64[]", self.fields(custom)["path_parents"]["type"])
 
+    def test_a_custom_schema_cannot_list_who_may_see_an_item(self):
+        names = ("allowedRolesAndUsers", "exact_allowedRolesAndUsers")
+        custom = {"fields": [{"name": name, "type": "string[]", "facet": True} for name in names]}
+        for name in names:
+            self.assertEqual(self.fields()[name], self.fields(custom)[name])
+            self.assertNotIn("facet", self.fields(custom)[name])
+
     def test_a_custom_field_without_a_type(self):
         self.assertEqual("auto", self.fields({"fields": [{"name": "extra"}]})["extra"]["type"])
 

@@ -1,0 +1,182 @@
+"""Fields with a read permission must not reach Typesense."""
+
+from plone import api
+from plone.app.dexterity.textindexer import searchable
+from plone.app.testing import TEST_USER_ID, setRoles
+from plone.autoform import directives
+from plone.autoform.interfaces import IFormFieldProvider
+from plone.behavior.annotation import AnnotationStorage
+from plone.behavior.factory import BehaviorAdapterFactory
+from plone.behavior.interfaces import IBehavior
+from plone.behavior.registration import BehaviorRegistration
+from plone.dexterity.fti import DexterityFTI
+from plone.dexterity.interfaces import IDexterityContent
+from plone.supermodel import model
+from plone.uuid.interfaces import IUUID
+from Products.PluginIndexes.FieldIndex.FieldIndex import FieldIndex
+from zope import schema
+from zope.component import getGlobalSiteManager, getUtility
+from zope.interface import implementer, provider
+
+import json
+
+from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.mapping import MappingAdapter
+from plone.typesense.read_permissions import get_restricted_names, without_restricted_fields
+from plone.typesense.replacement import replace_indexes
+from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
+
+MODEL = """<model xmlns="http://namespaces.plone.org/supermodel/schema"
+    xmlns:security="http://namespaces.plone.org/supermodel/security"
+    xmlns:indexer="http://namespaces.plone.org/supermodel/indexer">
+  <schema>
+    <field name="motto" type="zope.schema.TextLine" indexer:searchable="true"
+        security:read-permission="zope2.View"><title>Motto</title></field>
+    <field name="salary" type="zope.schema.TextLine" indexer:searchable="true"
+        security:read-permission="cmf.ReviewPortalContent">
+      <title>Salary</title><required>False</required></field>
+    <field name="grade" type="zope.schema.TextLine" indexer:searchable="true"
+        security:read-permission="cmf.ReviewPortalContent">
+      <title>Grade</title><default>ordinary</default></field>
+  </schema>
+</model>"""
+
+
+@provider(IFormFieldProvider)
+class INotes(model.Schema):
+    directives.read_permission(notes="cmf.ReviewPortalContent")
+    searchable("notes")
+    notes = schema.TextLine(title="Notes", required=False)
+
+
+@provider(IFormFieldProvider)
+class IRemarks(model.Schema):
+    directives.read_permission(remarks="cmf.ReviewPortalContent")
+    searchable("remarks")
+    remarks = schema.TextLine(title="Remarks", required=False)
+
+
+@implementer(IRemarks)
+class Remarks:
+    """Keeps its value under a name that nobody can derive from the schema."""
+
+    def __init__(self, context):
+        self.context = context
+
+    @property
+    def remarks(self):
+        return getattr(self.context, "_own_remarks", None)
+
+
+class TestReadPermissions(TypesenseEndToEndBase):
+    def setUp(self):
+        super().setUp()
+        registry = getGlobalSiteManager()
+        for interface, factory in ((INotes, AnnotationStorage(INotes)), (IRemarks, Remarks)):
+            behavior = BehaviorRegistration(interface.__name__, "", interface, None, factory)
+            utility = {"provided": IBehavior, "name": interface.__identifier__}
+            registry.registerUtility(behavior, **utility)
+            self.addCleanup(registry.unregisterUtility, behavior, **utility)
+            adapter = {"required": (IDexterityContent,), "provided": interface}
+            registry.registerAdapter(BehaviorAdapterFactory(behavior), **adapter)
+            self.addCleanup(registry.unregisterAdapter, **adapter)
+
+        behaviors = ("plone.basic", "plone.textindexer", "plone.namefromtitle")
+        fti = DexterityFTI(
+            "person",
+            model_source=MODEL,
+            klass="plone.dexterity.content.Container",
+            behaviors=(*behaviors, INotes.__identifier__, IRemarks.__identifier__),
+        )
+        types = api.portal.get_tool("portal_types")
+        types._setObject("person", fti)
+        self.addCleanup(self._remove, types)
+        self.catalog = api.portal.get_tool("portal_catalog")
+        self.catalog._catalog.addIndex("salary", FieldIndex("salary"))
+        self.addCleanup(lambda: self.catalog.delIndex("salary"))
+        self.connector.clear()
+
+        self.person = api.content.create(
+            self.portal, "person", id="jane", title="Jane", motto="carpe", salary="geheim93"
+        )
+        INotes(self.person).notes = "vertraulich"
+        self.person.reindexObject()
+        self.flush()
+
+    def _remove(self, types):
+        setRoles(self.portal, TEST_USER_ID, ["Manager"])
+        api.content.delete(self.portal["jane"])
+        del types["person"]
+        self.flush()
+
+    def document(self):
+        return self.server.document_by_id(IUUID(self.person))
+
+    def test_the_values_are_not_sent(self):
+        sent = json.dumps(self.document())
+        self.assertIn("carpe", sent)
+        for value in ("geheim93", "vertraulich", "salary"):
+            self.assertNotIn(value, sent)
+
+    def test_a_changed_value_is_not_sent(self):
+        self.person.salary = "geheim94"
+        for names in (["salary"], ["SearchableText"], ["SearchableText", "salary"], []):
+            self.person.reindexObject(idxs=names)
+            self.flush()
+        self.assertNotIn("geheim9", json.dumps([self.document(), self.server.requests], default=str))
+
+    def test_the_content_does_not_change(self):
+        self.person._p_deactivate()
+        public, is_complete = without_restricted_fields(self.person)
+        self.assertTrue(is_complete)
+        self.assertIsNone(public.salary)
+        self.assertFalse(self.person._p_changed)
+        self.assertEqual("geheim93", self.person.salary)
+        self.assertIsNone(INotes(public).notes)
+        self.assertEqual("vertraulich", INotes(self.person).notes)
+
+    def test_all_other_values_are_the_same(self):
+        processor = getUtility(ITypesenseSearchIndexQueueProcessor, name="typesense")
+        person = processor.get_data(None, obj=self.person)
+        self.person.salary = None
+        INotes(self.person).notes = None
+        self.assertEqual(processor.get_data(None, obj=self.person), person)
+        self.assertEqual(IUUID(self.person), person["UID"])
+        self.assertEqual("/plone/jane", person["path"])
+        self.assertIn("getObjPositionInParent", person)
+
+    def test_a_default_is_no_secret(self):
+        self.assertIn("ordinary", " ".join(self.document()["SearchableText"]))
+
+    def test_no_text_is_sent_if_a_value_cannot_be_removed(self):
+        self.person._own_remarks = "unerreichbar"
+        with self.assertLogs("plone.typesense", "WARNING") as logs:
+            self.person.reindexObject(idxs=["SearchableText"])
+            self.flush()
+        self.assertIn("IRemarks.remarks", "".join(logs.output))
+        document = self.document()
+        self.assertIsNone(document.get("SearchableText"))
+        self.assertEqual("person", document["portal_type"])
+
+    def test_the_catalog_answers_queries_for_the_field(self):
+        replace_indexes(["SearchableText"])
+        self.assertIn("salary", get_restricted_names())
+        for query in (
+            {"salary": "geheim93"},
+            {"salary": "geheim93", "SearchableText": "carpe"},
+            {"SearchableText": "carpe", "sort_on": "salary"},
+        ):
+            found = [brain.getId for brain in self.catalog(**query)]
+            self.assertEqual(["jane"], found, query)
+        self.assertEqual(0, len(self.catalog(salary="other", SearchableText="carpe")))
+        self.assertEqual(0, len(self.catalog(SearchableText="geheim93")))
+
+    def test_the_index_of_the_field_cannot_move_to_typesense(self):
+        with self.assertRaisesRegex(ValueError, "salary"):
+            replace_indexes(["salary"])
+        names = MappingAdapter(self.catalog).get_field_names()
+        self.assertFalse({"salary", "exact_salary", "sort_salary"} & names)
+
+    def test_ordinary_content_is_not_copied(self):
+        page = api.content.create(self.portal, "Document", id="page", title="Page")
+        self.assertIs(page, without_restricted_fields(page)[0])

@@ -14,6 +14,8 @@ from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.read_permissions import get_restricted_names
+from plone.typesense.read_permissions import without_restricted_fields
 from plone.typesense.text import separate_words
 from plone.typesense.text import split_long_text
 from plone.typesense.transactions import TransactionChanges
@@ -127,11 +129,13 @@ class IndexProcessor(threading.local):
         if obj is None:
             log.warning("Could not find an object for %s.", uuid)
             return {}
+        obj, has_public_text = without_restricted_fields(obj)
         wrapped_object = self.wrap_object(obj)
         catalog = self.catalog
+        restricted = get_restricted_names()
         data = {}
         for name in catalog.indexes():
-            if attributes and name not in attributes:
+            if name in restricted or (attributes and name not in attributes):
                 continue
             index = get_index(catalog, name)
             if index is None:
@@ -139,6 +143,8 @@ class IndexProcessor(threading.local):
             if attributes:
                 # Typesense keeps the old value of a field that is missing in an update.
                 data |= dict.fromkeys(field["name"] for field in index.get_schema())
+            if not (has_public_text or index.filter_query):
+                continue
             try:
                 fields = index.get_fields(wrapped_object)
             except Exception:  # NOQA W0703 - one broken indexer must not hide the content
@@ -147,7 +153,7 @@ class IndexProcessor(threading.local):
             if name == "object_provides" and name in fields:
                 fields[name] = _trim_object_provides(fields[name])
             data |= fields
-        if not attributes or "SearchableText" in attributes:
+        if has_public_text and (not attributes or "SearchableText" in attributes):
             self._enrich_with_blob_text(obj, data)
         if not attributes:
             data = {name: value for name, value in data.items() if value is not None}

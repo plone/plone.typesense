@@ -10,6 +10,7 @@ from plone.typesense import log, maintenance
 from plone.typesense.catalogindex import TypesenseIndex, replaced_indexes
 from plone.typesense.indexes import TGopipIndex, get_index
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.utils import REGISTRY_PREFIX, get_ts_only_indexes
 
 #: How Plone sets up the text indexes that older versions of this package had deleted.
@@ -40,8 +41,11 @@ def _set_index(catalog, index):
 def is_replaceable(catalog, name):
     """Return whether Typesense can answer all queries of an index.
 
-    The position in the folder is not stored in an index at all, see ``TGopipIndex``.
+    The position in the folder is not stored in an index at all, see ``TGopipIndex``. Typesense
+    does not get the values of fields with a read permission.
     """
+    if name in get_restricted_names():
+        return False
     index = get_index(catalog, name)
     return index is not None and not isinstance(index, TGopipIndex)
 

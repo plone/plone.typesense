@@ -1,9 +1,11 @@
 """Generate the schema of the Typesense collection from the indexes of portal_catalog."""
 
 from plone.typesense import log
+from plone.typesense.indexes import EXACT_PREFIX
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IMappingAdapter
 from plone.typesense.interfaces import IMappingProvider
+from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.text import WORD_SEPARATORS
 from zope.component import getAdapters
 from zope.interface import implementer
@@ -37,6 +39,8 @@ class MappingAdapter:
     def _customize(generated, custom):
         if generated is None:
             return {"type": "auto", "optional": True, **custom}
+        if generated["name"].removeprefix(EXACT_PREFIX) == "allowedRolesAndUsers":
+            return generated
         if generated.get("index") is False:
             # Nothing searches this field, so the control panel decides about it.
             return {"type": "auto", **custom, "optional": True}
@@ -45,7 +49,10 @@ class MappingAdapter:
     def _build_fields(self):
         fields = {}
         catalog = getattr(self.catalog, "_catalog", self.catalog)
+        restricted = get_restricted_names()
         for name in catalog.indexes:
+            if name in restricted:
+                continue
             index = get_index(catalog, name)
             if index is None:
                 log.warning("Typesense has no equivalent for the index %s, skipping it.", name)

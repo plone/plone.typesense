@@ -15,6 +15,7 @@ import time
 
 from plone import api
 from plone.typesense.interfaces import ITypesenseManager
+from plone.typesense.read_permissions import PRIVATE_FIELDS
 
 
 #: How long a key is valid, in seconds. A user who leaves a group keeps the access that long.
@@ -25,9 +26,11 @@ def get_result_fields():
     """Return the fields a browser may read: the metadata columns of the catalog.
 
     Like a brain, a hit has no ``SearchableText``. The text of a PDF file can be megabytes long.
+    A hit also names its private fields, so that the browser can ask Plone for them.
     """
     columns = api.portal.get_tool("portal_catalog").schema()
-    return ["id", "path", *sorted({*columns} - {"id", "path"})]
+    first = ["id", "path", PRIVATE_FIELDS]
+    return [*first, *sorted({*columns} - {*first})]
 
 
 def get_search_params(collection_name, expires_at):

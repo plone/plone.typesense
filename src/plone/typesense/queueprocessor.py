@@ -14,7 +14,9 @@ from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.read_permissions import get_restricted_fields
 from plone.typesense.read_permissions import get_restricted_names
+from plone.typesense.read_permissions import PRIVATE_FIELDS
 from plone.typesense.read_permissions import without_restricted_fields
 from plone.typesense.text import separate_words
 from plone.typesense.text import split_long_text
@@ -129,6 +131,7 @@ class IndexProcessor(threading.local):
         if obj is None:
             log.warning("Could not find an object for %s.", uuid)
             return {}
+        private = sorted({name for _schema, name, _permission in get_restricted_fields(obj)})
         obj, has_public_text = without_restricted_fields(obj)
         wrapped_object = self.wrap_object(obj)
         catalog = self.catalog
@@ -157,6 +160,8 @@ class IndexProcessor(threading.local):
             self._enrich_with_blob_text(obj, data)
         if not attributes:
             data = {name: value for name, value in data.items() if value is not None}
+            if private:
+                data[PRIVATE_FIELDS] = private
         return data
 
     @staticmethod

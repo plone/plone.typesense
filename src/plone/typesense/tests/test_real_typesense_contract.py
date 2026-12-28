@@ -29,6 +29,8 @@ from plone.app.testing import login
 from plone.app.testing import logout
 from plone.app.testing import setRoles
 from plone.app.textfield.value import RichTextValue
+from plone.dexterity.fti import DexterityFTI
+from Products.PluginIndexes.FieldIndex.FieldIndex import FieldIndex
 from typesense.exceptions import TypesenseClientError
 from unittest import mock
 from zope.component import getUtility
@@ -41,6 +43,7 @@ from plone.typesense.scoped_search import _generate_scoped_key
 from plone.typesense.scoped_search import generate_scoped_search_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
 from plone.typesense.testing import real_typesense_available
+from plone.typesense.tests.test_read_permissions import MODEL
 from plone.typesense.text import WORDS_PER_PART
 
 
@@ -575,6 +578,52 @@ class TestScopedKey(RealTypesenseBase):
     def test_a_field_without_an_index_does_not_stall_the_search(self):
         (hit,) = self.hits(q="public", highlight_fields="path")
         self.assertEqual("/plone/public", hit["document"]["path"])
+
+
+class TestPrivateFieldsInTheBrowser(RealTypesenseBase):
+    def setUp(self):
+        super().setUp()
+        self.portal.portal_types._setObject(
+            "person",
+            DexterityFTI(
+                "person",
+                model_source=MODEL,
+                klass="plone.dexterity.content.Item",
+                behaviors=("plone.basic", "plone.textindexer"),
+            ),
+        )
+        self.catalog._catalog.addIndex("salary", FieldIndex("salary"))
+        self.connector.clear()
+        api.content.create(
+            self.portal, "person", id="jane", title="Jane", motto="carpe", salary="geheim93"
+        )
+        self.flush()
+
+    def test_a_hit_names_them_and_nobody_can_guess_them(self):
+        keys = self.connector.get_client().keys
+        parent = keys.create({
+            "description": "plone.typesense test",
+            "actions": ["documents:search"],
+            "collections": [".*"],
+        })
+        self.addCleanup(lambda: keys[parent["id"]].delete())
+        name = self.connector.collection_base_name
+        documents = typesense.Client({
+            "nodes": [self.connector.get_client().config.nodes[0].url()],
+            "api_key": generate_scoped_search_key(parent["value"], name),
+            "num_retries": 0,
+        }).collections[name].documents
+        search = {"q": "carpe", "query_by": "SearchableText"}
+        (hit,) = documents.search(search)["hits"]
+        self.assertEqual(["grade", "salary"], hit["document"]["private_fields"])
+        self.assertNotIn("geheim93", json.dumps(hit))
+        self.assertEqual(0, documents.search({**search, "q": "geheim93"})["found"])
+        self.assertEqual(
+            0, documents.search({**search, "filter_by": "SearchableText:geheim*"})["found"]
+        )
+        for field in ("salary", "exact_salary", "sort_salary"):
+            with self.assertRaises(TypesenseClientError):
+                documents.search({**search, "filter_by": f"{field}:>0"})
 
 
 class TestWritePath(RealTypesenseBase):

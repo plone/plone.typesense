@@ -14,6 +14,16 @@
       layer="plone.typesense.interfaces.IPloneTypesenseLayer"
       />
 
+  <!-- The service checks the read permission of each field. -->
+  <plone:service
+      method="GET"
+      for="Products.CMFPlone.interfaces.IPloneSiteRoot"
+      factory=".private_fields.PrivateFields"
+      name="@private-fields"
+      permission="zope2.View"
+      layer="plone.typesense.interfaces.IPloneTypesenseLayer"
+      />
+
   <plone:service
       method="GET"
       for="Products.CMFPlone.interfaces.IPloneSiteRoot"

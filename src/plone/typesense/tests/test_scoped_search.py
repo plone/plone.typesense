@@ -123,8 +123,9 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
 
     def test_the_results_have_the_metadata_columns_of_the_catalog(self):
         fields = self.get()[1]["include_fields"].split(",")
-        self.assertEqual(["id", "path"], fields[:2])
-        self.assertEqual({"path", *api.portal.get_tool("portal_catalog").schema()}, {*fields})
+        self.assertEqual(["id", "path", "private_fields"], fields[:3])
+        columns = api.portal.get_tool("portal_catalog").schema()
+        self.assertEqual({"path", "private_fields", *columns}, {*fields})
 
     def test_the_control_panel_decides_about_snippets(self):
         self.assertEqual("none", self.get()[1]["highlight_fields"])

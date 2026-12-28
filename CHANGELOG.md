@@ -29,7 +29,8 @@
   and must not be cached. Hits have the metadata columns of `portal_catalog`. Before, every hit had
   its full text, 1 MB for a large PDF file.
 - Typesense does not get fields with a read permission any more, neither on their own nor in
-  `SearchableText`. A browser could guess them with filters.
+  `SearchableText`. A browser could guess them with filters. The hits name these fields in
+  `private_fields`, and the new endpoint `@private-fields` returns the values the user may read.
 - Ask for all criteria of a query in one request, and count the values of an index in memory.
 - Find phrases in long files. Typesense forgets the positions of all words after the first 65,535,
   so `SearchableText` is sent in parts now. The upgrade step to version 4 includes this change.

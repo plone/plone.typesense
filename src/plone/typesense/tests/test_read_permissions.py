@@ -2,7 +2,7 @@
 
 from plone import api
 from plone.app.dexterity.textindexer import searchable
-from plone.app.testing import TEST_USER_ID, setRoles
+from plone.app.testing import TEST_USER_ID, TEST_USER_NAME, login, logout, setRoles
 from plone.autoform import directives
 from plone.autoform.interfaces import IFormFieldProvider
 from plone.behavior.annotation import AnnotationStorage
@@ -68,7 +68,9 @@ class Remarks:
         return getattr(self.context, "_own_remarks", None)
 
 
-class TestReadPermissions(TypesenseEndToEndBase):
+class PersonBase(TypesenseEndToEndBase):
+    """A site with a person who has private fields in attributes and annotations."""
+
     def setUp(self):
         super().setUp()
         registry = getGlobalSiteManager()
@@ -104,19 +106,32 @@ class TestReadPermissions(TypesenseEndToEndBase):
         self.flush()
 
     def _remove(self, types):
+        login(self.portal, TEST_USER_NAME)
         setRoles(self.portal, TEST_USER_ID, ["Manager"])
         api.content.delete(self.portal["jane"])
         del types["person"]
         self.flush()
 
+
+class TestReadPermissions(PersonBase):
     def document(self):
         return self.server.document_by_id(IUUID(self.person))
 
     def test_the_values_are_not_sent(self):
         sent = json.dumps(self.document())
         self.assertIn("carpe", sent)
-        for value in ("geheim93", "vertraulich", "salary"):
+        for value in ("geheim93", "vertraulich"):
             self.assertNotIn(value, sent)
+
+    def test_a_document_names_its_private_fields(self):
+        names = ["grade", "notes", "remarks", "salary"]
+        self.assertEqual(names, self.document()["private_fields"])
+        self.person.reindexObject(idxs=["Title"])
+        self.flush()
+        self.assertEqual(names, self.document()["private_fields"])
+        page = api.content.create(self.portal, "Document", id="page", title="Page")
+        self.flush()
+        self.assertNotIn("private_fields", self.server.document_by_id(IUUID(page)))
 
     def test_a_changed_value_is_not_sent(self):
         self.person.salary = "geheim94"
@@ -170,6 +185,11 @@ class TestReadPermissions(TypesenseEndToEndBase):
             self.assertEqual(["jane"], found, query)
         self.assertEqual(0, len(self.catalog(salary="other", SearchableText="carpe")))
         self.assertEqual(0, len(self.catalog(SearchableText="geheim93")))
+
+    def test_the_catalog_does_not_check_the_permission(self):
+        """The documentation warns about this: anybody can guess a field with its own index."""
+        logout()
+        self.assertEqual(["jane"], [brain.getId for brain in self.catalog(salary="geheim93")])
 
     def test_the_index_of_the_field_cannot_move_to_typesense(self):
         with self.assertRaisesRegex(ValueError, "salary"):

@@ -73,7 +73,10 @@ directives.read_permission(salary="cmf.ReviewPortalContent")
 - The value is also missing in `SearchableText` and all other indexes. The indexers read a copy of
   the item without it, so this includes your own indexers.
 - An index with the name of the field stays in `portal_catalog`. Plone still answers queries for
-  it, also together with a text search.
+  it, also together with a text search. Better do without such an index: the catalog of Plone does
+  not check the read permission, so anybody can guess the value with `@search`. The same goes for
+  private fields in `SearchableText`, and a metadata column shows the value to everybody who finds
+  the item.
 - If `SearchableText` has moved to Typesense, nobody finds an item by the text in such a field any
   more.
 - If a behavior keeps the value in a storage of its own, Typesense does not get any text of that
@@ -82,3 +85,38 @@ directives.read_permission(salary="cmf.ReviewPortalContent")
 
 Rebuild the collection after you add a read permission to a field. Before that, Typesense still has
 the old values.
+
+### Showing them
+
+A hit names the private fields of its content type in `private_fields`, whether they have a value or
+not. The browser can ask Plone for the values of a whole page of hits:
+
+```js
+const uids = hits.map((hit) => hit.document)
+  .filter((item) => item.private_fields)
+  .map((item) => ["UID:list", item.UID]);
+if (uids.length) {
+  const { items } = await (
+    await fetch(`${portalUrl}/@private-fields?${new URLSearchParams(uids)}`, {
+      headers: { Accept: "application/json" },
+    })
+  ).json();
+}
+```
+
+```json
+{
+  "items": [
+    {
+      "@id": "https://www.example.com/jane",
+      "UID": "5f2c…",
+      "private_fields": ["grade", "salary"],
+      "salary": "93500"
+    }
+  ]
+}
+```
+
+Plone checks the read permission of each field for each item. Here the user may read `salary`, but
+not `grade`. Items that the user may not see are missing. Send the login of the user along, as for
+every request to plone.restapi.

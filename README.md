@@ -86,7 +86,8 @@ Usage
 
 With a key from `@@typesense-scoped-search-key` a browser only finds what its user may see, see
 [Searching Typesense from the browser](docs/browser-search.md). Typesense does not get fields that
-have their own read permission.
+have their own read permission. The hits name them, and `@private-fields` returns their values to
+those who may read them.
 
 Uninstalling the add-on, or switching Typesense off in the control panel, fills the indexes of the
 catalog again first.

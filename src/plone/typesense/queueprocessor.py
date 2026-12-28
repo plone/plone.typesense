@@ -11,6 +11,9 @@ from plone.typesense import log
 from plone.typesense.blob_extraction import get_searchable_blob_text
 from plone.typesense.global_utilities.typesense import BACKEND_ERRORS
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense.indexer_code import find_indexer
+from plone.typesense.indexer_code import get_allowed_fields
+from plone.typesense.indexer_code import get_source_names
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
@@ -69,6 +72,12 @@ def remember_unsent(catalog, actions):
         setattr(catalog, UNSENT, unsent)
     for uuid, paths in actions.all_paths.items():
         unsent[uuid] = tuple({*unsent.get(uuid, ()), *paths})
+
+
+def _get_allowed_fields(obj, catalog, index):
+    """Return the private fields that the indexers of an index may read."""
+    indexers = [find_indexer(obj, catalog, name) for name in get_source_names(index.index)]
+    return frozenset().union(*map(get_allowed_fields, indexers))
 
 
 def _trim_object_provides(values):
@@ -132,7 +141,8 @@ class IndexProcessor(threading.local):
             log.warning("Could not find an object for %s.", uuid)
             return {}
         private = sorted({name for _schema, name, _permission in get_restricted_fields(obj)})
-        obj, has_public_text = without_restricted_fields(obj)
+        original = obj
+        obj, has_public_text = without_restricted_fields(original)
         wrapped_object = self.wrap_object(obj)
         catalog = self.catalog
         restricted = get_restricted_names()
@@ -148,8 +158,12 @@ class IndexProcessor(threading.local):
                 data |= dict.fromkeys(field["name"] for field in index.get_schema())
             if not (has_public_text or index.filter_query):
                 continue
+            source = wrapped_object
+            allowed = _get_allowed_fields(original, catalog, index) if private else ()
+            if allowed:
+                source = self.wrap_object(without_restricted_fields(original, allowed)[0])
             try:
-                fields = index.get_fields(wrapped_object)
+                fields = index.get_fields(source)
             except Exception:  # NOQA W0703 - one broken indexer must not hide the content
                 log.exception("Could not index %s of %s.", name, obj.absolute_url_path())
                 continue

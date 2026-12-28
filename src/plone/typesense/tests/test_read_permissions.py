@@ -11,6 +11,7 @@ from plone.behavior.interfaces import IBehavior
 from plone.behavior.registration import BehaviorRegistration
 from plone.dexterity.fti import DexterityFTI
 from plone.dexterity.interfaces import IDexterityContent
+from plone.indexer import indexer
 from plone.supermodel import model
 from plone.uuid.interfaces import IUUID
 from Products.PluginIndexes.FieldIndex.FieldIndex import FieldIndex
@@ -20,6 +21,7 @@ from zope.interface import implementer, provider
 
 import json
 
+from plone.typesense.indexer_code import allow_private_fields
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.mapping import MappingAdapter
 from plone.typesense.read_permissions import get_restricted_names, without_restricted_fields
@@ -66,6 +68,22 @@ class Remarks:
     @property
     def remarks(self):
         return getattr(self.context, "_own_remarks", None)
+
+
+def _describe(obj):
+    has_salary, has_notes = getattr(obj, "salary", None), INotes(obj, None)
+    return f"salary: {bool(has_salary)}, notes: {bool(has_notes and has_notes.notes)}"
+
+
+@indexer(IDexterityContent)
+@allow_private_fields("salary")
+def describe_salary(obj):
+    return _describe(obj)
+
+
+@indexer(IDexterityContent)
+def describe_secretly(obj):
+    return _describe(obj)
 
 
 class PersonBase(TypesenseEndToEndBase):
@@ -138,7 +156,8 @@ class TestReadPermissions(PersonBase):
         for names in (["salary"], ["SearchableText"], ["SearchableText", "salary"], []):
             self.person.reindexObject(idxs=names)
             self.flush()
-        self.assertNotIn("geheim9", json.dumps([self.document(), self.server.requests], default=str))
+        sent = json.dumps([self.document(), self.server.requests], default=str)
+        self.assertNotIn("geheim9", sent)
 
     def test_the_content_does_not_change(self):
         self.person._p_deactivate()
@@ -185,6 +204,23 @@ class TestReadPermissions(PersonBase):
             self.assertEqual(["jane"], found, query)
         self.assertEqual(0, len(self.catalog(salary="other", SearchableText="carpe")))
         self.assertEqual(0, len(self.catalog(SearchableText="geheim93")))
+
+    def test_an_indexer_can_be_allowed_to_read_a_field(self):
+        registry = getGlobalSiteManager()
+        for name in ("has_salary", "band"):
+            self.catalog._catalog.addIndex(name, FieldIndex(name))
+            self.addCleanup(self.catalog.delIndex, name)
+        for factory, name in ((describe_salary, "has_salary"), (describe_secretly, "band")):
+            registry.registerAdapter(factory, name=name)
+            self.addCleanup(registry.unregisterAdapter, factory, name=name)
+        self.connector.clear()
+        self.person.reindexObject()
+        self.flush()
+        document = self.document()
+        # It gets the declared field, but no other private one.
+        self.assertEqual("salary: True, notes: False", document["has_salary"])
+        self.assertEqual("salary: False, notes: False", document["band"])
+        self.assertNotIn("geheim93", json.dumps(document))
 
     def test_the_catalog_does_not_check_the_permission(self):
         """The documentation warns about this: anybody can guess a field with its own index."""

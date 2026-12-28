@@ -32,8 +32,9 @@
   `SearchableText`. A browser could guess them with filters. The hits name these fields in
   `private_fields`, and the new endpoint `@private-fields` returns the values the user may read.
 - Refuse fields with a read permission that have an index or a metadata column in `portal_catalog`,
-  or that are searchable. The import of a profile and the rebuild fail, and the start of Zope logs
-  an error. Remove such indexes and columns before you update.
+  that are searchable, or that an indexer reads. The import of a profile and the rebuild fail, and
+  the start of Zope logs an error. Remove such indexes and columns before you update, and mark
+  indexers whose result gives nothing private away with `allow_private_fields`.
 - Ask for all criteria of a query in one request, and count the values of an index in memory.
 - Find phrases in long files. Typesense forgets the positions of all words after the first 65,535,
   so `SearchableText` is sent in parts now. The upgrade step to version 4 includes this change.

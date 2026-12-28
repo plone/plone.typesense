@@ -85,13 +85,17 @@ the old values.
 
 The catalog of Plone does not check the read permission of a field either. `@search` shows a
 metadata column to everybody who finds the item, and an index lets everybody guess the value. So
-this package refuses private fields that have an index or a metadata column, or that are marked as
-searchable while their type has the behavior `plone.textindexer`:
+this package refuses private fields
+
+- that have an index or a metadata column,
+- that are marked as searchable while their type has the behavior `plone.textindexer`,
+- that an indexer reads for another index or column, or for `SearchableText`.
 
 ```
 ExposedPrivateFields: portal_catalog must not have private fields. It does not check their read
 permission, so everybody who finds an item could read or guess them:
-- 'salary' of the content type 'person' (cmf.ReviewPortalContent): remove the index 'salary'
+- 'salary' of the content type 'person' (cmf.ReviewPortalContent): remove the index 'salary',
+  do not read it in my.addon.indexers.income for 'income'
 ```
 
 | When | What happens |
@@ -113,9 +117,29 @@ def test_private_fields_stay_private(self):
 
 - An index belongs to all content types. If another type has a public field with the same name,
   rename one of them.
-- The check goes by names. It cannot see that an indexer called `income` reads the field `salary`.
+- For indexers, the check reads the code of the function, class or method that Plone uses for the
+  content type. It follows calls within the same package. It cannot see what other packages read,
+  names that are put together at runtime, and code that goes through all fields of a schema. One
+  example is `image_scales` of Plone, which also describes the images of private fields.
 - It does not run when somebody adds an index in the Management Interface. The next start of Zope
   reports it.
+
+### Indexers that may read a private field
+
+Sometimes the result of an indexer gives nothing private away. Then declare which fields it reads:
+
+```python
+from plone.indexer import indexer
+from plone.typesense.indexer_code import allow_private_fields
+
+@indexer(IPerson)
+@allow_private_fields("salary")
+def has_salary(obj):
+    return bool(obj.salary)
+```
+
+The check still refuses all other private fields in this indexer. Typesense gets the same result as
+`portal_catalog`. Without the declaration, an indexer that runs for Typesense never sees the value.
 
 ### Showing them
 

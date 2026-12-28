@@ -55,13 +55,15 @@ def get_restricted_names():
     }
 
 
-def without_restricted_fields(obj):
+def without_restricted_fields(obj, allowed=frozenset()):
     """Return ``obj`` as somebody without any of the read permissions knows it.
 
     This is a copy that is not saved. The indexers read it like the original, whatever text they
     put together. The second value is False if a behavior keeps a value where it cannot be removed.
+
+    :param allowed: names of private fields that the copy keeps.
     """
-    fields = get_restricted_fields(obj)
+    fields = [field for field in get_restricted_fields(obj) if field[1] not in allowed]
     if not fields:
         return obj, True
     public = copy(aq_base(obj))

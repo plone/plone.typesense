@@ -1,46 +1,41 @@
 """Plone keeps working when Typesense holds the data of catalog indexes."""
 
+import json
+from importlib.resources import files
+from unittest import mock
+from xml.dom import minidom
+
+import transaction
 from AccessControl.Permission import Permission
 from DateTime import DateTime
-from importlib.resources import files
+from Products.GenericSetup.interfaces import IBody
+from Products.GenericSetup.testing import DummySetupEnviron
+from Products.ZCTextIndex.interfaces import IZCTextIndex
+from zope.component import getMultiAdapter, getUtility
+from zope.interface import alsoProvides
+from zope.schema.interfaces import IVocabularyFactory
+from ZPublisher.HTTPRequest import record
+
 from plone import api
 from plone.app.contentlisting.interfaces import IContentListing
-from plone.app.testing import logout
-from plone.app.testing import setRoles
-from plone.app.testing import TEST_USER_ID
-from plone.app.testing import TEST_USER_NAME
-from plone.app.testing import login
+from plone.app.testing import TEST_USER_ID, TEST_USER_NAME, login, logout, setRoles
 from plone.app.uuid.utils import uuidToPhysicalPath
 from plone.registry.interfaces import IRegistry
 from plone.restapi.controlpanels import IControlpanel
 from plone.restapi.interfaces import IDeserializeFromJson
 from plone.restapi.search.handler import SearchHandler
 from plone.typesense import maintenance
-from plone.typesense.catalogindex import replaced_indexes
-from plone.typesense.catalogindex import TypesenseIndex
+from plone.typesense.catalogindex import TypesenseIndex, replaced_indexes
 from plone.typesense.interfaces import IPloneTypesenseLayer
 from plone.typesense.queueprocessor import get_unsent
-from plone.typesense.replacement import add_deleted_text_indexes
-from plone.typesense.replacement import is_replaceable
-from plone.typesense.replacement import replace_indexes
-from plone.typesense.replacement import restore_indexes
+from plone.typesense.replacement import (
+    add_deleted_text_indexes,
+    is_replaceable,
+    replace_indexes,
+    restore_indexes,
+)
 from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
 from plone.typesense.utils import get_ts_only_indexes
-from plone.uuid.interfaces import IUUID
-from Products.GenericSetup.interfaces import IBody
-from Products.GenericSetup.testing import DummySetupEnviron
-from Products.ZCTextIndex.interfaces import IZCTextIndex
-from unittest import mock
-from zope.component import getMultiAdapter
-from zope.component import getUtility
-from zope.interface import alsoProvides
-from zope.schema.interfaces import IVocabularyFactory
-from ZPublisher.HTTPRequest import record
-from xml.dom import minidom
-
-import json
-import transaction
-
 
 TEXTS = ("Title", "Description", "SearchableText")
 CONNECTOR = "plone.typesense.global_utilities.typesense"

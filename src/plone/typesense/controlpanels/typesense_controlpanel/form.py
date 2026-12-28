@@ -1,26 +1,22 @@
 """The control panel for the settings of plone.typesense."""
 
+from Products.statusmessages.interfaces import IStatusMessage
+from z3c.form import button
+from zope.component import adapter, getUtility
+from zope.interface import Interface, implementer
+
 from plone import api
-from plone.app.registry.browser.controlpanel import ControlPanelFormWrapper
-from plone.app.registry.browser.controlpanel import RegistryEditForm
+from plone.app.registry.browser.controlpanel import ControlPanelFormWrapper, RegistryEditForm
 from plone.restapi.controlpanels import RegistryConfigletPanel
 from plone.restapi.deserializer.controlpanels import ControlpanelDeserializeFromJson
 from plone.restapi.interfaces import IDeserializeFromJson
-from plone.typesense import _
-from plone.typesense import log
-from plone.typesense import maintenance
+from plone.typesense import _, log, maintenance
 from plone.typesense.controlpanels.typesense_controlpanel.controlpanel import ITypesenseControlpanel
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.interfaces import IPloneTypesenseLayer
 from plone.typesense.replacement import restore_indexes
 from plone.typesense.utils import REGISTRY_PREFIX
 from plone.z3cform import layout
-from Products.statusmessages.interfaces import IStatusMessage
-from z3c.form import button
-from zope.component import adapter
-from zope.component import getUtility
-from zope.interface import implementer
-from zope.interface import Interface
 
 
 def _collection_settings():

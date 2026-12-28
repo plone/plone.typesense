@@ -1,11 +1,12 @@
 """The index that takes the place of a catalog index whose data only Typesense has."""
 
+import sys
+from collections import defaultdict
+from functools import cached_property
+
 from AccessControl.class_init import InitializeClass
-from Acquisition import aq_base
-from Acquisition import aq_inner
-from Acquisition import aq_parent
-from BTrees.IIBTree import IIBucket
-from BTrees.IIBTree import IISet
+from Acquisition import aq_base, aq_inner, aq_parent
+from BTrees.IIBTree import IIBucket, IISet
 from OFS.SimpleItem import SimpleItem
 from Products.PluginIndexes.interfaces import ITransposeQuery
 from Products.PluginIndexes.KeywordIndex.KeywordIndex import KeywordIndex
@@ -14,19 +15,12 @@ from Products.ZCTextIndex.ParseTree import ParseError
 from Products.ZCTextIndex.QueryParser import QueryParser
 from Products.ZCTextIndex.ZCTextIndex import ZCTextIndex
 from zope.component import getUtility
-from zope.interface import directlyProvides
-from zope.interface import implementedBy
+from zope.interface import directlyProvides, implementedBy
 from ZPublisher.HTTPRequest import record
 
 from plone.typesense import log
 from plone.typesense.interfaces import ITypesenseManager
 from plone.typesense.query import QueryAssembler
-
-from collections import defaultdict
-from functools import cached_property
-
-import sys
-
 
 #: The query option that carries the ``_Answer`` to all replaced indexes of a query.
 ANSWER = "typesense_answer"

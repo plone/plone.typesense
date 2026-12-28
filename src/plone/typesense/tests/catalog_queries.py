@@ -4,12 +4,11 @@ The parity tests and ``benchmarks/`` share them.  Every value comes from the con
 site, so the same site gives the same queries whichever engine answers them.
 """
 
+import re
 from collections import Counter
+
 from DateTime import DateTime
 from Products.CMFPlone.browser.search import munge_search_term
-
-import re
-
 
 NOW = DateTime("2026/12/27 12:00:00 UTC")
 

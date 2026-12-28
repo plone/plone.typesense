@@ -1,13 +1,12 @@
 """Translate the queries of a ZCTextIndex, such as ``"new york" AND bagel* AND NOT cheese``."""
 
+import re
+import unicodedata
+
 from Products.ZCTextIndex.ParseTree import ParseError
 from Products.ZCTextIndex.QueryParser import QueryParser
 
 from plone.typesense.interfaces import Unsupported
-
-import re
-import unicodedata
-
 
 #: The ASCII characters Plone splits words at, the schema makes Typesense do the same.
 WORD_SEPARATORS = "-./@:,;()[]{}'\"&+#=!?*%$|<>~^`\\"

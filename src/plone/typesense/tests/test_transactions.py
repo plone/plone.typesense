@@ -1,23 +1,20 @@
 """Typesense follows the transactions of Plone, whoever changes portal_catalog."""
 
+import json
+from unittest import mock
+
+import transaction
+from transaction import TransactionManager
+from ZODB.POSException import ConflictError
+
 from plone import api
-from plone.app.testing import logout
-from plone.app.testing import SITE_OWNER_NAME
-from plone.app.testing import SITE_OWNER_PASSWORD
-from plone.app.testing import TEST_USER_ID
+from plone.app.testing import SITE_OWNER_NAME, SITE_OWNER_PASSWORD, TEST_USER_ID, logout
 from plone.testing.zope import Browser
 from plone.typesense import maintenance
 from plone.typesense.interfaces import IndexingActions
-from plone.typesense.queueprocessor import get_unsent
-from plone.typesense.queueprocessor import remember_unsent
+from plone.typesense.queueprocessor import get_unsent, remember_unsent
 from plone.typesense.tests.test_replacement import ReplacementTestCase
 from plone.uuid.interfaces import IUUID
-from transaction import TransactionManager
-from unittest import mock
-from ZODB.POSException import ConflictError
-
-import json
-import transaction
 
 
 class TransactionTestCase(ReplacementTestCase):
@@ -157,7 +154,8 @@ class TestOpenResults(TransactionTestCase):
         for brain in self.catalog(Title="roll", review_state="private", sort_on="id"):
             api.content.transition(brain.getObject(), "publish")
             published.append(brain.getId)
-            self.assertEqual(5 - len(published), len(self.ids(Title="roll", review_state="private")))
+            private = self.ids(Title="roll", review_state="private")
+            self.assertEqual(5 - len(published), len(private))
         self.assertEqual([f"roll-{number}" for number in range(5)], published)
 
 
@@ -191,7 +189,8 @@ class TestSynchronize(TransactionTestCase):
         self.assertEqual({}, get_unsent(self.catalog))
 
     def test_the_rest_service_saves_that_documents_are_sent(self):
-        remember_unsent(self.catalog, IndexingActions(all_paths={IUUID(self.page): {"/plone/bagel"}}))
+        unsent = IndexingActions(all_paths={IUUID(self.page): {"/plone/bagel"}})
+        remember_unsent(self.catalog, unsent)
         self.flush()
         self.assertEqual([], self.ids(Title="bagel"))
         browser = Browser(self.layer["app"])

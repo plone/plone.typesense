@@ -5,13 +5,13 @@
 Without own paths it uses pages that every Plone site has.  The user needs the Editor role.
 """
 
+import json
+import sys
 from pathlib import Path
 from statistics import median
 from time import perf_counter
 
 import httpx
-import json
-import sys
 
 RUNS = 15
 WARM_UP = 3

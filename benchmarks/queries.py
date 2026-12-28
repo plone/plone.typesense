@@ -6,17 +6,15 @@ Run it on a stock catalog and on one whose indexes Typesense has taken over.  Ev
 with a warm ZODB cache and with an empty one, and reads the first 20 results as a page would.
 """
 
-from pathlib import Path
-from statistics import median
-from time import perf_counter
-
 import importlib.util
 import json
 import logging
 import sys
+from pathlib import Path
+from statistics import median
+from time import perf_counter
 
-from AccessControl.SecurityManagement import newSecurityManager
-from AccessControl.SecurityManagement import noSecurityManager
+from AccessControl.SecurityManagement import newSecurityManager, noSecurityManager
 from Testing.makerequest import makerequest
 from zope.component.hooks import setSite
 from zope.globalrequest import setRequest

@@ -1,16 +1,15 @@
 """The search parameters for whole catalog queries."""
 
-from plone import api
-from plone.typesense.indexes import exact_key
-from plone.typesense.indexes import NOTHING
-from plone.typesense.interfaces import ITypesenseManager
-from plone.typesense.interfaces import Unsupported
-from plone.typesense.query import TypesenseQueryAssembler
-from plone.typesense.testing import PLONE_TYPESENSE_INTEGRATION_TESTING
+import unittest
+
 from Products.ZCTextIndex.ParseTree import ParseError
 from zope.component import getUtility
 
-import unittest
+from plone import api
+from plone.typesense.indexes import NOTHING, exact_key
+from plone.typesense.interfaces import ITypesenseManager, Unsupported
+from plone.typesense.query import TypesenseQueryAssembler
+from plone.typesense.testing import PLONE_TYPESENSE_INTEGRATION_TESTING
 
 
 class TestQueryAssembler(unittest.TestCase):

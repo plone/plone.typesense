@@ -1,11 +1,10 @@
 """Store exact values and bring back deleted text indexes."""
 
+from zope.component import getUtility
+
 from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
-from plone.typesense.replacement import add_deleted_text_indexes
-from plone.typesense.replacement import fill_indexes
-from plone.typesense.replacement import replace_indexes
-from zope.component import getUtility
+from plone.typesense.replacement import add_deleted_text_indexes, fill_indexes, replace_indexes
 
 
 def upgrade(context):

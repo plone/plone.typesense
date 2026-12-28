@@ -1,11 +1,10 @@
 """Keep Typesense in step with the transactions of Plone, it has none of its own."""
 
-from plone.typesense.interfaces import IndexingActions
-from transaction.interfaces import IDataManagerSavepoint
-from transaction.interfaces import ISavepointDataManager
+import transaction
+from transaction.interfaces import IDataManagerSavepoint, ISavepointDataManager
 from zope.interface import implementer
 
-import transaction
+from plone.typesense.interfaces import IndexingActions
 
 
 @implementer(IDataManagerSavepoint)

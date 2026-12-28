@@ -6,25 +6,24 @@ It changes the content, so run it on a copy of the database.  Every operation co
 growth of the database shows how much of the catalog a change rewrites.
 """
 
+import json
+import logging
+import random
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 from time import perf_counter
 
-import json
-import logging
-import random
-import sys
-
+import transaction
 from AccessControl.SecurityManagement import newSecurityManager
-from plone import api
-from plone.app.textfield.value import RichTextValue
 from Testing.makerequest import makerequest
 from ZODB.POSException import ConflictError
 from zope.component.hooks import setSite
 from zope.globalrequest import setRequest
 
-import transaction
+from plone import api
+from plone.app.textfield.value import RichTextValue
 
 PAGES = 40
 EDITORS = 4

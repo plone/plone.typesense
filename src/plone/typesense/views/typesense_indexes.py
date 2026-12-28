@@ -1,16 +1,16 @@
 """Choose which indexes of portal_catalog Typesense takes over."""
 
 from plone import api
-
 from plone.typesense import _
 from plone.typesense.catalogindex import replaced_indexes
-from plone.typesense.replacement import is_replaceable
-from plone.typesense.replacement import MissingDocuments
-from plone.typesense.replacement import PLONE_TEXT_INDEXES
-from plone.typesense.replacement import replace_indexes
-from plone.typesense.replacement import restore_indexes
+from plone.typesense.replacement import (
+    PLONE_TEXT_INDEXES,
+    MissingDocuments,
+    is_replaceable,
+    replace_indexes,
+    restore_indexes,
+)
 from plone.typesense.views.base import MaintenanceView
-
 
 #: Plone updates permissions with a search by path, and must hide content without Typesense, too.
 STAYS_IN_THE_CATALOG = ("UID", "path", "allowedRolesAndUsers", "effectiveRange")

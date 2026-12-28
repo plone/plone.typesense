@@ -1,21 +1,16 @@
 """Move indexes from portal_catalog to Typesense, and back."""
 
 from Acquisition import aq_base
-from plone import api
-from plone.registry.interfaces import IRegistry
 from Products.ZCTextIndex.ZCTextIndex import ZCTextIndex
 from zope.component import getUtility
 
-from plone.typesense import log
-from plone.typesense import maintenance
-from plone.typesense.catalogindex import replaced_indexes
-from plone.typesense.catalogindex import TypesenseIndex
-from plone.typesense.indexes import get_index
-from plone.typesense.indexes import TGopipIndex
+from plone import api
+from plone.registry.interfaces import IRegistry
+from plone.typesense import log, maintenance
+from plone.typesense.catalogindex import TypesenseIndex, replaced_indexes
+from plone.typesense.indexes import TGopipIndex, get_index
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
-from plone.typesense.utils import get_ts_only_indexes
-from plone.typesense.utils import REGISTRY_PREFIX
-
+from plone.typesense.utils import REGISTRY_PREFIX, get_ts_only_indexes
 
 #: How Plone sets up the text indexes that older versions of this package had deleted.
 PLONE_TEXT_INDEXES = ("Title", "Description", "SearchableText")

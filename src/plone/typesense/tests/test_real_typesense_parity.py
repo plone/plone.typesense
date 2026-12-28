@@ -5,25 +5,16 @@ anonymous visitor and for a manager.  They need a real server: a fake cannot tel
 how Typesense tokenises, folds and limits.
 """
 
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
-from plone import api
-from plone.app.testing import login
-from plone.app.testing import logout
-from plone.app.testing import setRoles
-from plone.app.testing import TEST_USER_ID
-from plone.app.testing import TEST_USER_NAME
-from plone.typesense import maintenance
-from plone.typesense.replacement import is_replaceable
-from plone.typesense.replacement import replace_indexes
-from plone.typesense.replacement import restore_indexes
-from plone.typesense.tests.catalog_queries import build_queries
-from plone.typesense.tests.test_real_typesense_contract import _richtext
-from plone.typesense.tests.test_real_typesense_contract import RealTypesenseBase
+from datetime import datetime, timedelta, timezone
 
 import transaction
 
+from plone import api
+from plone.app.testing import TEST_USER_ID, TEST_USER_NAME, login, logout, setRoles
+from plone.typesense import maintenance
+from plone.typesense.replacement import is_replaceable, replace_indexes, restore_indexes
+from plone.typesense.tests.catalog_queries import build_queries
+from plone.typesense.tests.test_real_typesense_contract import RealTypesenseBase, _richtext
 
 TEXTS = ("Title", "Description", "SearchableText")
 TOPICS = (

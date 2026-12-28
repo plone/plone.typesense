@@ -1,12 +1,13 @@
 """Changing the settings must not leave Plone without search results."""
 
+from Products.statusmessages.interfaces import IStatusMessage
+
 from plone import api
 from plone.typesense.catalogindex import replaced_indexes
 from plone.typesense.controlpanels.typesense_controlpanel.form import TypesenseControlpanel
 from plone.typesense.replacement import replace_indexes
 from plone.typesense.tests.test_end_to_end_indexing import PREFIX
 from plone.typesense.tests.test_maintenance import MaintenanceBase
-from Products.statusmessages.interfaces import IStatusMessage
 
 
 class ControlPanelBase(MaintenanceBase):

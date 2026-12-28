@@ -2,8 +2,7 @@
 
 from plone import api
 from plone.typesense.catalogindex import replaced_indexes
-from plone.typesense.tests.test_end_to_end_indexing import PREFIX
-from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
+from plone.typesense.tests.test_end_to_end_indexing import PREFIX, TypesenseEndToEndBase
 
 
 class TestUpgrade4(TypesenseEndToEndBase):

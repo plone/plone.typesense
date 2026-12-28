@@ -19,6 +19,7 @@ from plone.typesense import interfaces
 from plone.typesense import log
 from plone.typesense import utils
 from plone.typesense.filters import TypesenseFilterBuilder
+from plone.typesense.global_utilities.typesense import decode_export
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.global_utilities.typesense import TypesenseError
 from plone.typesense.global_utilities.typesense import TypesenseUnavailable
@@ -31,8 +32,6 @@ from plone.typesense.queueprocessor import get_unsent
 from plone.typesense.result import BrainFactory
 from plone.typesense.result import MAX_PAGE_SIZE
 from plone.typesense.result import TypesenseResult
-
-import json
 
 
 #: Typesense rejects more searches than this in one request.
@@ -48,6 +47,17 @@ SEARCH_DEFAULTS = {"max_candidates": 1_000_000, "max_filter_by_candidates": 1_00
 
 #: The values of the keys seen so far.  A key depends on nothing but its value.
 _VALUES = {}
+
+#: Each process keeps this many values at most, for all sites together.
+MAX_VALUES = 100_000
+
+
+def _remember_values(values):
+    """Keep the values of these keys for the next time."""
+    if len(_VALUES.keys() | values.keys()) > MAX_VALUES:
+        _VALUES.clear()
+    if len(values) <= MAX_VALUES:
+        _VALUES.update(values)
 
 
 def _values_of(document, field):
@@ -305,8 +315,8 @@ class TypesenseManager:
             params["filter_by"] = filter_by
         with connector.request() as client:
             documents = client.collections[connector.collection_base_name].documents
-            lines = documents.export(params).splitlines()
-        yield from map(json.loads, lines)
+            exported = documents.export(params)
+        yield from decode_export(exported)
 
     def _search_all(self, params: dict) -> Iterator[dict]:
         search = {**params, "limit": MAX_PAGE_SIZE, "include_fields": "path"}
@@ -364,14 +374,18 @@ class TypesenseManager:
         index = get_index(self.catalog, name)
         if index.has_facet:
             counts = self._count_keys(name)
-            unknown = counts.keys() - _VALUES.keys()
+            # Another thread can forget them at any time.
+            known = _VALUES.copy()
+            values = {key: known[key] for key in counts.keys() & known.keys()}
+            unknown = counts.keys() - values.keys()
             if len(unknown) <= MAX_SEARCHES:
-                self._look_up_values(index, unknown)
-                return {_VALUES[key]: count for key, count in counts.items() if key in _VALUES}
+                values |= self._look_up_values(index, unknown)
+                _remember_values(values)
+                return {values[key]: count for key, count in counts.items() if key in values}
         counts = Counter()
         for _record, document in self._with_records(self._export("", ["path", index.field])):
             counts.update(_values_of(document, index.field))
-        _VALUES.update({exact_key(value): value for value in counts})
+        _remember_values({exact_key(value): value for value in counts})
         return dict(counts)
 
     def _count_keys(self, name: str) -> dict:
@@ -388,14 +402,16 @@ class TypesenseManager:
         entries = response["facet_counts"][0]["counts"]
         return {int(entry["value"]): entry["count"] for entry in entries}
 
-    def _look_up_values(self, index, keys: Iterable[int]) -> None:
-        """Remember the values of these keys."""
+    def _look_up_values(self, index, keys: Iterable[int]) -> dict:
+        """Return the values of these keys, and maybe of others."""
         if not keys:
-            return
+            return {}
         search = {"q": "*", "query_by": "Title", "limit": 1, "include_fields": index.field}
         exact = EXACT_PREFIX + index.index.id
         searches = [{**search, "filter_by": f"{exact}:={key}"} for key in keys]
-        for response in self._run(searches):
-            for hit in response["hits"]:
-                for value in _values_of(hit["document"], index.field):
-                    _VALUES[exact_key(value)] = value
+        return {
+            exact_key(value): value
+            for response in self._run(searches)
+            for hit in response["hits"]
+            for value in _values_of(hit["document"], index.field)
+        }

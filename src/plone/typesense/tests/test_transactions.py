@@ -62,10 +62,10 @@ class TransactionTestCase(ReplacementTestCase):
         original = IndexProcessor.get_data
         ids = {IUUID(obj) for obj in failing}
 
-        def get_data(processor, uuid, attributes=None, obj=None):
+        def get_data(processor, uuid, *args, **options):
             if uuid in ids:
                 raise RuntimeError("Broken indexer")
-            return original(processor, uuid, attributes, obj)
+            return original(processor, uuid, *args, **options)
 
         return mock.patch.object(IndexProcessor, "get_data", get_data)
 

@@ -393,7 +393,9 @@ class FakeTypesenseServer:
         filter_by = (params.get("filter_by") or [""])[0]
         docs = [doc for doc in store.values() if evaluate_filter(filter_by, doc)]
         fields = _included_fields(params)
-        return 200, "\n".join(json.dumps(_only(doc, fields)) for doc in docs), True
+        return 200, "\n".join(
+                json.dumps(_only(doc, fields), ensure_ascii=False) for doc in docs
+            ), True
 
     def _handle_import(self, store, body, schema=None, action="create"):
         lines = [line for line in (body or "").split("\n") if line.strip()]

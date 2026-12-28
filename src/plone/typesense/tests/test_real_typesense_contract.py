@@ -33,6 +33,7 @@ from plone.dexterity.fti import DexterityFTI
 from Products.PluginIndexes.FieldIndex.FieldIndex import FieldIndex
 from typesense.exceptions import TypesenseClientError
 from unittest import mock
+from plone.typesense.interfaces import ITypesenseManager
 from zope.component import getUtility
 
 from plone.typesense import maintenance
@@ -733,6 +734,14 @@ class TestWritePath(RealTypesenseBase):
             self.flush()
         found = self.catalog(Title="word", sort_on="sortable_title")
         self.assertEqual([kept.getId()], [brain.getId for brain in found])
+
+    def test_tags_with_unusual_line_separators(self):
+        tags = ("one\u2028two", "one\u2029two", "one\x85two")
+        self.make("page", "Aardvark", subject=tags)
+        self.flush()
+        manager = getUtility(ITypesenseManager)
+        exported = manager._export("", ["Subject"])
+        self.assertIn(sorted(tags), [sorted(page.get("Subject") or ()) for page in exported])
 
     def test_text_that_only_some_may_view(self):
         page = self.make("page", "Aardvark", body="zimtschnecke")

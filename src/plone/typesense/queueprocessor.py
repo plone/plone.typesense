@@ -181,19 +181,23 @@ class IndexProcessor(threading.local):
     def all_attributes(self):
         return set(self.catalog.indexes())
 
-    def get_data(self, uuid, attributes=None, obj=None):
-        """Return the document fields for ``attributes``, or for all indexes."""
+    def get_data(self, uuid, attributes=None, obj=None, viewable=None, restricted=None):
+        """Return the document fields for ``attributes``, or for all indexes.
+
+        A caller that already has the results of ``is_viewable`` for this item and of
+        ``get_restricted_names`` can pass them, because both take time.
+        """
         if obj is None:
-            obj = self._get_object(uuid)
+            obj = self.get_object(uuid)
         if obj is None:
             log.warning("Could not find an object for %s.", uuid)
             return {}
         catalog = self.catalog
         private = sorted({name for _schema, name, _permission in get_restricted_fields(obj)})
-        viewable = is_viewable(obj)
+        viewable = is_viewable(obj) if viewable is None else viewable
         source = ItemSources(obj, catalog, self.wrap_object) if private else self.wrap_object(obj)
         has_content = viewable and (not private or source.is_complete)
-        restricted = get_restricted_names()
+        restricted = get_restricted_names() if restricted is None else restricted
         data = {}
         for name in catalog.indexes():
             if attributes and name not in attributes:
@@ -232,7 +236,8 @@ class IndexProcessor(threading.local):
         return data
 
     @staticmethod
-    def _get_object(uuid):
+    def get_object(uuid):
+        """Return the item with this document id, or None."""
         if uuid == PORTAL_DOCUMENT_ID:
             return api.portal.get()
         if uuid.startswith("/"):
@@ -320,7 +325,7 @@ class IndexProcessor(threading.local):
                 # The new permission adds or removes the content, whatever the caller has changed.
                 is_update = False
                 remember_viewable(self.catalog, uuid, viewable)
-            data = self.get_data(uuid, attributes if is_update else None, obj)
+            data = self.get_data(uuid, attributes if is_update else None, obj, viewable)
         except ConflictError:
             raise
         except Exception:  # NOQA W0703 - the content has to be saved anyway

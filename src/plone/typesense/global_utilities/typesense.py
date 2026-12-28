@@ -64,6 +64,20 @@ BACKEND_ERRORS = (
 PAUSE_AFTER_FAILURE = 10
 
 
+def decode_export(exported):
+    """Yield the documents of an export one by one.
+
+    ``str.splitlines`` would also split at separators within a value, such as U+2028.
+    """
+    start = 0
+    while start < len(exported):
+        end = exported.find("\n", start)
+        end = len(exported) if end == -1 else end
+        if end > start:
+            yield json.loads(exported[start:end])
+        start = end + 1
+
+
 class ITypesenseConnector(Interface):
     """Marker for TypesenseConnector"""
 

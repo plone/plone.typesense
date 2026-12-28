@@ -16,6 +16,7 @@ from itertools import islice
 from plone import api
 from plone.typesense import log
 from plone.typesense.exposed_fields import check_private_fields
+from plone.typesense.global_utilities.typesense import decode_export
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.global_utilities.typesense import TypesenseError
 from plone.typesense.indexes import epoch
@@ -29,15 +30,14 @@ from plone.typesense.queueprocessor import IndexProcessor
 from plone.typesense.queueprocessor import remember_unsent
 from plone.typesense.queueprocessor import remember_viewable
 from plone.typesense.read_permissions import get_private_fields
+from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.read_permissions import is_viewable
 from plone.typesense.read_permissions import remember_removed_fields
 from Products.CMFCore.indexing import processQueue
 from transaction import TransactionManager
 from ZODB.POSException import ConflictError
 from zope.component import getUtility
-from ZTUtils.Lazy import LazyMap
 
-import json
 import transaction
 
 
@@ -76,17 +76,18 @@ def get_index_batch_size(default=DEFAULT_INDEX_BATCH_SIZE):
 
 
 def all_brains():
-    """Return every record of portal_catalog, whoever may see it.
+    """Yield every record of portal_catalog, whoever may see it.
 
     It reads the records instead of searching, because a search can need Typesense.
     """
     catalog = api.portal.get_tool("portal_catalog")._catalog
-    return LazyMap(catalog.__getitem__, list(catalog.data.keys()))
+    # The ids are small, while a list of the records would need more memory than a whole batch.
+    yield from map(catalog.__getitem__, [*catalog.data.keys()])
 
 
-def catalog_documents(brains=None):
+def catalog_documents():
     """Yield the Typesense document id and the path of every catalogued object."""
-    for brain in all_brains() if brains is None else brains:
+    for brain in all_brains():
         path = brain.getPath()
         yield document_id(brain.portal_type, brain.UID or None, path), path
 
@@ -100,7 +101,16 @@ def _export(fields, connector=None):
     connector = connector or get_connector()
     documents = connector.get_client().collections[connector.collection_base_name].documents
     exported = documents.export({"include_fields": fields})
-    return (json.loads(line) for line in exported.splitlines())
+    return decode_export(exported)
+
+
+def _release_regularly(items, *catalogs):
+    """Yield the items, and keep the ZODB caches of the catalogs small in the meantime."""
+    for number, item in enumerate(items, 1):
+        yield item
+        if number % 1000 == 0:
+            for catalog in catalogs:
+                catalog._p_jar.cacheGC()
 
 
 def release_memory():
@@ -129,8 +139,8 @@ class IndexedDocuments:
     unreadable: dict = field(default_factory=dict)
     #: Documents that Typesense did not store.
     rejected: dict = field(default_factory=dict)
-    #: For all others, whether everybody who finds the item may view it.
-    viewable: dict = field(default_factory=dict)
+    #: Items that some users find without the right to view them, see ``is_viewable``.
+    not_viewable: set = field(default_factory=set)
 
 
 def index_documents(documents, connector=None, collection=None):
@@ -145,15 +155,21 @@ def index_documents(documents, connector=None, collection=None):
     result = IndexedDocuments()
     while pairs := list(islice(documents, get_index_batch_size())):
         batch = []
+        restricted = get_restricted_names()
         for uid, path in pairs:
+            data = None
             try:
                 obj = portal.unrestrictedTraverse(path, None)
-                data = processor.get_data(uid, obj=obj)
-                if data:
-                    result.viewable[uid] = is_viewable(obj)
+                obj = processor.get_object(uid) if obj is None else obj
+                if obj is not None:
+                    viewable = is_viewable(obj)
+                    data = processor.get_data(
+                        uid, obj=obj, viewable=viewable, restricted=restricted
+                    )
+                    if data and not viewable:
+                        result.not_viewable.add(uid)
             except Exception:  # NOQA W0703 - one bad object must not abandon the rest
                 log.exception("Could not read the values of %s.", path)
-                data = None
             if data:
                 batch.append({**data, "id": uid})
             else:
@@ -183,9 +199,8 @@ def reindex_site(connector=None, before=None):
     catalog = api.portal.get_tool("portal_catalog")
     before = catalog if before is None else before
     collection = connector.create_collection()
-    brains = all_brains()
-    total = len(brains)
-    documents = index_documents(catalog_documents(brains), connector, collection)
+    documents = index_documents(catalog_documents(), connector, collection)
+    total = documents.count + len(documents.unreadable) + len(documents.rejected)
     if documents.rejected or (total and not documents.count):
         count = len(documents.rejected) or total
         raise TypesenseError(
@@ -201,7 +216,8 @@ def reindex_site(connector=None, before=None):
         if uid not in changed
     }
     failed = {**documents.unreadable, **changed, **late}
-    _settle(catalog, [*get_unsent(catalog)], failed, documents.viewable)
+    known = [*get_unsent(catalog), *get_not_viewable(catalog)]
+    _settle(catalog, known, failed, documents.not_viewable)
     remember_removed_fields(catalog, get_private_fields())
     connector.delete(late)
     log.info(
@@ -236,15 +252,13 @@ def rebuild(connector=None):
     return {**result, "failed": synchronize(connector)["failed"]}
 
 
-def _settle(catalog, documents, failed, viewable):
+def _settle(catalog, documents, failed, not_viewable):
     """Let searches find these documents again, except for the failed ones.
 
-    ``documents`` are ids, ``failed`` also has the paths, ``viewable`` is the result of
-    ``is_viewable`` for each id.
+    ``documents`` and ``not_viewable`` are ids, ``failed`` also has the paths.
     """
-    for uid, is_open in viewable.items():
-        if uid not in failed:
-            remember_viewable(catalog, uid, is_open)
+    for uid in {*documents, *not_viewable} - failed.keys():
+        remember_viewable(catalog, uid, uid not in not_viewable)
     if failed:
         paths = sorted(filter(None, failed.values()))
         log.warning("Searches hide these items until they are sent again: %s", ", ".join(paths))
@@ -268,20 +282,18 @@ def synchronize(connector=None):
     processor.send_changes()
     catalog = api.portal.get_tool("portal_catalog")
     unsent = get_unsent(catalog)
-    in_typesense = {document["id"]: document for document in _export(VERSION_FIELDS, connector)}
-    in_catalog = dict(catalog_documents())
+    exported = _export(VERSION_FIELDS, connector)
+    in_catalog = dict(_release_regularly(catalog_documents(), catalog))
+    in_typesense, outdated, orphans = set(), {}, {}
+    for document in _release_regularly(exported, catalog):
+        uid = document["id"]
+        in_typesense.add(uid)
+        path = in_catalog.get(uid)
+        if path is None:
+            orphans[uid] = document.get("path")
+        elif uid in unsent or not _is_current(catalog, uid, path, document):
+            outdated[uid] = path
     missing = {uid: path for uid, path in in_catalog.items() if uid not in in_typesense}
-    outdated = {
-        uid: path
-        for uid, path in in_catalog.items()
-        if uid in in_typesense
-        and (uid in unsent or not _is_current(catalog, uid, path, in_typesense[uid]))
-    }
-    orphans = {
-        uid: document.get("path")
-        for uid, document in in_typesense.items()
-        if uid not in in_catalog
-    }
     removed = [uid for uid in unsent if uid not in in_catalog and uid not in in_typesense]
     # What others have changed since this transaction began, Typesense has already.
     drift = {**missing, **outdated, **orphans}
@@ -302,7 +314,7 @@ def synchronize(connector=None):
         remember_unsent(catalog, {uid: {path} for uid, path in replaced.items()})
     connector.delete(replaced)
     failed = {**repaired.unreadable, **repaired.rejected, **replaced}
-    _settle(catalog, [*missing, *outdated, *orphans, *removed], failed, repaired.viewable)
+    _settle(catalog, [*missing, *outdated, *orphans, *removed], failed, repaired.not_viewable)
     results = {
         "catalog_count": len(in_catalog),
         "typesense_count": len(in_typesense),
@@ -331,9 +343,10 @@ def _is_current(catalog, uid, path, document):
     record = catalog._catalog.uids[path]
     metadata = catalog._catalog.getMetadataForRID(record)
     roles = catalog._catalog.getIndex("allowedRolesAndUsers").getEntryForObject(record)
+    viewable = uid not in get_not_viewable(catalog)
     return (
         document.get("path") == path
-        and document.get(VERSION) == get_version(catalog, path, uid not in get_not_viewable(catalog))
+        and document.get(VERSION) == get_version(catalog, path, viewable)
         and all(
             document.get(name) == epoch(metadata.get(name))
             for name in DATE_FIELDS
@@ -365,7 +378,7 @@ def _changed_by_others(before, documents):
             return {}
         return {
             uid: path
-            for uid, path in documents
+            for uid, path in _release_regularly(documents, before, latest)
             if uid not in own and _get_state(before, uid, path) != _get_state(latest, uid, path)
         }
 

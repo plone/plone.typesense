@@ -281,9 +281,12 @@ class TestTypesenseConvertServiceIntegration(unittest.TestCase):
         mock_connector.create_collection.side_effect = Exception("Typesense unavailable")
 
         service = TypesenseConvert(self.portal, self.request)
-        with mock.patch(
-            "plone.typesense.services.typesense.getUtility",
-            return_value=mock_connector,
+        with (
+            mock.patch(
+                "plone.typesense.services.typesense.getUtility",
+                return_value=mock_connector,
+            ),
+            mock.patch("plone.typesense.maintenance.transaction.commit"),
         ):
             result = service.reply()
 
@@ -350,7 +353,7 @@ class TestTypesenseRebuildServiceIntegration(unittest.TestCase):
             return_value=mock_connector,
         ):
             with mock.patch(
-                "plone.typesense.maintenance.index_documents",
+                "plone.typesense.maintenance.rebuild",
                 side_effect=Exception("Reindex error"),
             ):
                 result = service.reply()

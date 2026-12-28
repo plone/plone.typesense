@@ -22,12 +22,16 @@ from plone.typesense.indexes import epoch
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.interfaces import VERSION
 from plone.typesense.queueprocessor import document_id
+from plone.typesense.queueprocessor import get_not_viewable
 from plone.typesense.queueprocessor import get_unsent
 from plone.typesense.queueprocessor import get_version
 from plone.typesense.queueprocessor import IndexProcessor
 from plone.typesense.queueprocessor import remember_unsent
+from plone.typesense.queueprocessor import remember_viewable
+from plone.typesense.read_permissions import is_viewable
 from Products.CMFCore.indexing import processQueue
 from transaction import TransactionManager
+from ZODB.POSException import ConflictError
 from zope.component import getUtility
 from ZTUtils.Lazy import LazyMap
 
@@ -123,6 +127,8 @@ class IndexedDocuments:
     unreadable: dict = field(default_factory=dict)
     #: Documents that Typesense did not store.
     rejected: dict = field(default_factory=dict)
+    #: For all others, whether everybody who finds the item may view it.
+    viewable: dict = field(default_factory=dict)
 
 
 def index_documents(documents, connector=None, collection=None):
@@ -139,7 +145,10 @@ def index_documents(documents, connector=None, collection=None):
         batch = []
         for uid, path in pairs:
             try:
-                data = processor.get_data(uid, obj=portal.unrestrictedTraverse(path, None))
+                obj = portal.unrestrictedTraverse(path, None)
+                data = processor.get_data(uid, obj=obj)
+                if data:
+                    result.viewable[uid] = is_viewable(obj)
             except Exception:  # NOQA W0703 - one bad object must not abandon the rest
                 log.exception("Could not read the values of %s.", path)
                 data = None
@@ -188,7 +197,7 @@ def reindex_site(connector=None, before=None):
         if uid not in changed
     }
     failed = {**documents.unreadable, **changed, **late}
-    _settle(catalog, [*get_unsent(catalog)], failed)
+    _settle(catalog, [*get_unsent(catalog)], failed, documents.viewable)
     connector.delete(late)
     log.info(
         "Reindexed %d of %d catalogued objects into '%s'.",
@@ -211,16 +220,26 @@ def rebuild(connector=None):
     Developers have to rebuild after they make a field private, so it is checked here.
     """
     check_private_fields()
-    result = reindex_site(connector)
+    # This keeps changed settings, and the values are as recent as possible.
     transaction.commit()
+    result = reindex_site(connector)
+    try:
+        transaction.commit()
+    except ConflictError:
+        log.info("Others have changed portal_catalog, the synchronization compares it again.")
+        transaction.abort()
     return {**result, "failed": synchronize(connector)["failed"]}
 
 
-def _settle(catalog, documents, failed):
+def _settle(catalog, documents, failed, viewable):
     """Let searches find these documents again, except for the failed ones.
 
-    ``documents`` are ids, ``failed`` also has the paths.
+    ``documents`` are ids, ``failed`` also has the paths, ``viewable`` is the result of
+    ``is_viewable`` for each id.
     """
+    for uid, is_open in viewable.items():
+        if uid not in failed:
+            remember_viewable(catalog, uid, is_open)
     if failed:
         paths = sorted(filter(None, failed.values()))
         log.warning("Searches hide these items until they are sent again: %s", ", ".join(paths))
@@ -251,7 +270,7 @@ def synchronize(connector=None):
         uid: path
         for uid, path in in_catalog.items()
         if uid in in_typesense
-        and (uid in unsent or not _is_current(catalog, path, in_typesense[uid]))
+        and (uid in unsent or not _is_current(catalog, uid, path, in_typesense[uid]))
     }
     orphans = {
         uid: document.get("path")
@@ -278,7 +297,7 @@ def synchronize(connector=None):
         remember_unsent(catalog, {uid: {path} for uid, path in replaced.items()})
     connector.delete(replaced)
     failed = {**repaired.unreadable, **repaired.rejected, **replaced}
-    _settle(catalog, [*missing, *outdated, *orphans, *removed], failed)
+    _settle(catalog, [*missing, *outdated, *orphans, *removed], failed, repaired.viewable)
     results = {
         "catalog_count": len(in_catalog),
         "typesense_count": len(in_typesense),
@@ -302,14 +321,14 @@ VERSION_FIELDS = ",".join(
 )
 
 
-def _is_current(catalog, path, document):
+def _is_current(catalog, uid, path, document):
     """Return whether a document has the same state as the record in portal_catalog."""
     record = catalog._catalog.uids[path]
     metadata = catalog._catalog.getMetadataForRID(record)
     roles = catalog._catalog.getIndex("allowedRolesAndUsers").getEntryForObject(record)
     return (
         document.get("path") == path
-        and document.get(VERSION) == get_version(catalog, path)
+        and document.get(VERSION) == get_version(catalog, path, uid not in get_not_viewable(catalog))
         and all(
             document.get(name) == epoch(metadata.get(name))
             for name in DATE_FIELDS
@@ -342,16 +361,18 @@ def _changed_by_others(before, documents):
         return {
             uid: path
             for uid, path in documents
-            if uid not in own and _get_state(before, path) != _get_state(latest, path)
+            if uid not in own and _get_state(before, uid, path) != _get_state(latest, uid, path)
         }
 
 
-def _get_state(catalog, path):
-    """Return what portal_catalog knows about a path, or None if it has no record of it."""
+def _get_state(catalog, uid, path):
+    """Return what portal_catalog knows about an item, or None if it has no record of it."""
+    is_open = uid not in get_not_viewable(catalog)
     catalog = catalog._catalog
     record = catalog.uids.get(path)
     if record is None:
         return None
     # New permissions of a folder do not change the metadata of its content.
     indexes = map(catalog.getIndex, ("allowedRolesAndUsers", "effectiveRange"))
-    return catalog.data.get(record), *(index.getEntryForObject(record) for index in indexes)
+    entries = [index.getEntryForObject(record) for index in indexes]
+    return catalog.data.get(record), is_open, *entries

@@ -5,7 +5,7 @@ from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 from zope.interface import Interface
 
 
-#: The field with the exact time of the last change, see ``queueprocessor.get_version``.
+#: The field that tells which state of an item a document has, see ``queueprocessor.get_version``.
 VERSION = "catalog_version"
 
 

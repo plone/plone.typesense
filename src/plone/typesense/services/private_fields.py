@@ -5,7 +5,7 @@ from AccessControl.security import checkPermission
 from plone.restapi.interfaces import IFieldSerializer
 from plone.restapi.services import Service
 from zExceptions import BadRequest, NotFound
-from zope.component import getMultiAdapter
+from zope.component import queryMultiAdapter
 
 from plone import api
 from plone.typesense.read_permissions import PRIVATE_FIELDS, get_restricted_fields
@@ -44,5 +44,8 @@ class PrivateFields(Service):
         }
         for schema, name, permission in fields:
             if name in schema and checkPermission(permission, obj):
-                item[name] = getMultiAdapter((schema[name], obj, self.request), IFieldSerializer)()
+                # A behavior without a form can have attributes that are no fields.
+                serializer = queryMultiAdapter((schema[name], obj, self.request), IFieldSerializer)
+                if serializer is not None:
+                    item[name] = serializer()
         return item

@@ -22,7 +22,7 @@ import transaction
 from plone.typesense import maintenance
 from plone.typesense.exposed_fields import ExposedPrivateFields, check_private_fields
 from plone.typesense.indexer_code import allow_private_fields
-from plone.typesense.tests.test_read_permissions import MODEL, PersonBase
+from plone.typesense.tests.test_read_permissions import MODEL, IAudit, PersonBase
 
 PROFILE = "plone.typesense:default"
 MODEL_OF_ONE_FIELD = """<model xmlns="http://namespaces.plone.org/supermodel/schema"
@@ -102,6 +102,14 @@ class ExposedFieldsBase(PersonBase):
 
 
 class TestCheck(ExposedFieldsBase):
+    def test_a_behavior_without_a_form(self):
+        fti = api.portal.get_tool("portal_types")["person"]
+        fti.manage_changeProperties(behaviors=(*fti.behaviors, IAudit.__identifier__))
+        check_private_fields()
+        self.indexes.addIndex("audit", FieldIndex("audit"))
+        self.assertIn("'audit' of the content type 'person'", self.get_message())
+        self.indexes.delIndex("audit")
+
     def test_a_catalog_without_private_fields_is_fine(self):
         check_private_fields()
 

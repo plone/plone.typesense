@@ -2,6 +2,7 @@
 
 from Acquisition import aq_base
 from BTrees.OOBTree import OOBTree
+from BTrees.OOBTree import OOTreeSet
 from contextlib import contextmanager
 from DateTime import DateTime
 from plone import api
@@ -11,23 +12,23 @@ from plone.typesense import log
 from plone.typesense.blob_extraction import get_searchable_blob_text
 from plone.typesense.global_utilities.typesense import BACKEND_ERRORS
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
-from plone.typesense.indexer_code import find_indexer
-from plone.typesense.indexer_code import get_allowed_fields
-from plone.typesense.indexer_code import get_source_names
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.interfaces import VERSION
 from plone.typesense.read_permissions import get_restricted_fields
 from plone.typesense.read_permissions import get_restricted_names
+from plone.typesense.read_permissions import is_viewable
 from plone.typesense.read_permissions import PRIVATE_FIELDS
 from plone.typesense.read_permissions import without_restricted_fields
+from plone.typesense.sources import ItemSources
 from plone.typesense.text import separate_words
 from plone.typesense.text import split_long_text
 from plone.typesense.transactions import TransactionChanges
 from plone.uuid.interfaces import IUUID
 from Products.CMFCore.indexing import processQueue
 from random import sample
+from types import SimpleNamespace
 from weakref import WeakSet
 from ZODB.POSException import ConflictError
 from zope.component import getUtility
@@ -51,6 +52,12 @@ PORTAL_DOCUMENT_ID = "/"
 #: portal_catalog keeps the ids and paths of documents here that Typesense may have wrong.
 UNSENT = "_typesense_unsent"
 
+#: portal_catalog keeps the ids of the items here that some users find without the right to view.
+NOT_VIEWABLE = "_typesense_not_viewable"
+
+#: These texts are metadata, everybody who finds an item may read them.
+METADATA_TEXTS = ("getId", "Title", "Description", "Subject")
+
 #: How many of them one change sends along, so that saving stays fast.
 MAX_REPEATED = 50
 
@@ -63,16 +70,31 @@ def document_id(portal_type, uid, path):
     return PORTAL_DOCUMENT_ID if portal_type == "Plone Site" else uid or path
 
 
-def get_version(catalog, path):
-    """Return when the content of a record was modified, in microseconds.
+def get_version(catalog, path, viewable):
+    """Return what tells two states of an item apart that have the same metadata otherwise.
 
     The dates of the other fields are full minutes, which hides a second edit in one minute.
     """
     record = catalog._catalog.uids.get(path)
-    if record is None:
-        return None
-    modified = catalog._catalog.getMetadataForRID(record).get("modified")
-    return modified.micros() if isinstance(modified, DateTime) else None
+    metadata = {} if record is None else catalog._catalog.getMetadataForRID(record)
+    modified = metadata.get("modified")
+    exact = modified.micros() if isinstance(modified, DateTime) else ""
+    return f"{exact}" if viewable else f"{exact} without content"
+
+
+def get_not_viewable(catalog):
+    """Return the ids of the items whose content Typesense must not have."""
+    return getattr(aq_base(catalog), NOT_VIEWABLE, None) or ()
+
+
+def remember_viewable(catalog, uuid, viewable):
+    """Remember whether everybody who finds an item may view it, see ``is_viewable``."""
+    if viewable == (uuid not in get_not_viewable(catalog)):
+        return
+    if getattr(aq_base(catalog), NOT_VIEWABLE, None) is None:
+        setattr(catalog, NOT_VIEWABLE, OOTreeSet())
+    ids = getattr(aq_base(catalog), NOT_VIEWABLE)
+    ids.remove(uuid) if viewable else ids.add(uuid)
 
 
 def get_unsent(catalog):
@@ -95,10 +117,15 @@ def remember_unsent(catalog, documents):
             unsent[uuid] = tuple(known.union(paths))
 
 
-def _get_allowed_fields(obj, catalog, index):
-    """Return the private fields that the indexers of an index may read."""
-    indexers = [find_indexer(obj, catalog, name) for name in get_source_names(index.index)]
-    return frozenset().union(*map(get_allowed_fields, indexers))
+def _get_metadata_text(index, source):
+    """Return the fields of a text index with nothing but the metadata of an item."""
+    texts = []
+    for name in METADATA_TEXTS:
+        text = getattr(source, name, None)
+        text = text() if callable(text) else text
+        texts.extend(text if isinstance(text, (list, tuple)) else [text])
+    text = "\n".join(text for text in texts if isinstance(text, str))
+    return index.get_fields(SimpleNamespace(**{index.index._indexed_attrs[0]: text}))
 
 
 def _trim_object_provides(values):
@@ -161,15 +188,15 @@ class IndexProcessor(threading.local):
         if obj is None:
             log.warning("Could not find an object for %s.", uuid)
             return {}
-        private = sorted({name for _schema, name, _permission in get_restricted_fields(obj)})
-        original = obj
-        obj, has_public_text = without_restricted_fields(original)
-        wrapped_object = self.wrap_object(obj)
         catalog = self.catalog
+        private = sorted({name for _schema, name, _permission in get_restricted_fields(obj)})
+        viewable = is_viewable(obj)
+        source = ItemSources(obj, catalog, self.wrap_object) if private else self.wrap_object(obj)
+        has_content = viewable and (not private or source.is_complete)
         restricted = get_restricted_names()
         data = {}
         for name in catalog.indexes():
-            if name in restricted or (attributes and name not in attributes):
+            if attributes and name not in attributes:
                 continue
             index = get_index(catalog, name)
             if index is None:
@@ -177,24 +204,27 @@ class IndexProcessor(threading.local):
             if attributes:
                 # Typesense keeps the old value of a field that is missing in an update.
                 data |= dict.fromkeys(field["name"] for field in index.get_schema())
-            if not (has_public_text or index.filter_query):
+            if name in restricted:
                 continue
-            source = wrapped_object
-            allowed = _get_allowed_fields(original, catalog, index) if private else ()
-            if allowed:
-                source = self.wrap_object(without_restricted_fields(original, allowed)[0])
+            is_content = not index.filter_query and name not in METADATA_TEXTS
             try:
-                fields = index.get_fields(source)
+                if has_content or not is_content:
+                    fields = index.get_fields(source)
+                elif name == "SearchableText":
+                    fields = _get_metadata_text(index, source)
+                else:
+                    continue
             except Exception:  # NOQA W0703 - one broken indexer must not hide the content
                 log.exception("Could not index %s of %s.", name, obj.absolute_url_path())
                 continue
             if name == "object_provides" and name in fields:
                 fields[name] = _trim_object_provides(fields[name])
             data |= fields
-        if has_public_text and (not attributes or "SearchableText" in attributes):
-            self._enrich_with_blob_text(obj, data)
+        if has_content and (not attributes or "SearchableText" in attributes):
+            public = without_restricted_fields(obj)[0] if private else obj
+            self._enrich_with_blob_text(public, data)
         if data:
-            data[VERSION] = get_version(catalog, "/".join(original.getPhysicalPath()))
+            data[VERSION] = get_version(catalog, "/".join(obj.getPhysicalPath()), viewable)
         if not attributes:
             data = {name: value for name, value in data.items() if value is not None}
             if private:
@@ -285,6 +315,11 @@ class IndexProcessor(threading.local):
         attributes = set(attributes or ())
         is_update = bool(attributes) and not attributes >= self.all_attributes
         try:
+            viewable = is_viewable(obj)
+            if viewable == (uuid in get_not_viewable(self.catalog)):
+                # The new permission adds or removes the content, whatever the caller has changed.
+                is_update = False
+                remember_viewable(self.catalog, uuid, viewable)
             data = self.get_data(uuid, attributes if is_update else None, obj)
         except ConflictError:
             raise
@@ -324,6 +359,7 @@ class IndexProcessor(threading.local):
         actions.index.pop(uuid, None)
         actions.reindex.pop(uuid, None)
         actions.unindex[uuid] = path
+        remember_viewable(self.catalog, uuid, True)
 
     # -- send them
 

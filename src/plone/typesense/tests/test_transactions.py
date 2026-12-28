@@ -389,7 +389,7 @@ class TestSynchronize(TransactionTestCase):
             {"allowedRolesAndUsers": ["Manager"]},
             {"expires": 60},
             {"effective": 60},
-            {"catalog_version": self.document(self.page)["catalog_version"] - 1},
+            {"catalog_version": "0"},
         ):
             with self.subTest(change):
                 self.document(self.page).update(change)

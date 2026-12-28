@@ -11,7 +11,7 @@ import transaction
 
 from plone.typesense.tests.test_read_permissions import PersonBase
 
-NAMES = ["grade", "notes", "remarks", "salary"]
+NAMES = ["audit", "grade", "notes", "remarks", "salary"]
 
 
 class TestPrivateFields(PersonBase):
@@ -49,7 +49,13 @@ class TestPrivateFields(PersonBase):
         self.assertEqual(self.person.absolute_url(), item["@id"])
         values = {name: item[name] for name in NAMES}
         self.assertEqual(
-            {"grade": "ordinary", "notes": "vertraulich", "remarks": None, "salary": "geheim93"},
+            {
+                "audit": None,
+                "grade": "ordinary",
+                "notes": "vertraulich",
+                "remarks": None,
+                "salary": "geheim93",
+            },
             values,
         )
         self.assertNotIn("motto", item)

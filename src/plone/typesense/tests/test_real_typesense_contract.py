@@ -716,6 +716,24 @@ class TestWritePath(RealTypesenseBase):
         found = self.catalog(Title="word", sort_on="sortable_title")
         self.assertEqual([kept.getId()], [brain.getId for brain in found])
 
+    def test_text_that_only_some_may_view(self):
+        page = self.make("page", "Aardvark", body="zimtschnecke")
+        self.flush()
+        documents = self.collection().documents
+        for viewers, found in ((["Manager"], []), (["Anonymous"], ["Aardvark"])):
+            page.manage_permission("Access contents information", ["Anonymous"])
+            page.manage_permission("View", viewers)
+            page.reindexObjectSecurity()
+            self.flush()
+            stored = json.dumps(documents[api.content.get_uuid(page)].retrieve())
+            self.assertEqual(bool(found), "zimtschnecke" in stored)
+            search = {"q": "zimtschnecke", "query_by": "SearchableText,Title,Description"}
+            self.assertEqual(len(found), self.raw_search(**search)["found"])
+            logout()
+            self.assertEqual(found, self.titles(self.catalog(SearchableText="zimtschnecke")))
+            self.assertEqual(["Aardvark"], self.titles(self.catalog(SearchableText="aardvark")))
+            login(self.portal, TEST_USER_NAME)
+
     def test_a_retraction_that_typesense_rejects_is_hidden(self):
         workflow = api.portal.get_tool("portal_workflow")
         workflow.setChainForPortalTypes(("Document",), ("simple_publication_workflow",))

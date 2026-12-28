@@ -38,6 +38,11 @@
 - Typesense does not get fields with a read permission any more, neither on their own nor in
   `SearchableText`. A browser could guess them with filters. The hits name these fields in
   `private_fields`, and the new endpoint `@private-fields` returns the values the user may read.
+- If a private value cannot be removed from an item, no index gets anything but the metadata of
+  Plone. This covers values like `0`, and behaviors that no form shows. An indexer that is allowed
+  to read a private field does not share it with the other indexers of the same index.
+- If more users find an item than may view it, Typesense only gets its metadata, but neither the
+  text of its body and files nor the fields that require "View".
 - Refuse fields with a read permission that have an index or a metadata column in `portal_catalog`,
   that are searchable, or that an indexer reads. The import of a profile and the rebuild fail, and
   the start of Zope logs an error. Remove such indexes and columns before you update, and mark

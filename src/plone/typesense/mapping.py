@@ -63,7 +63,7 @@ class MappingAdapter:
         fields[PRIVATE_FIELDS] = {
             "name": PRIVATE_FIELDS, "type": "string[]", "index": False, "optional": True
         }
-        fields[VERSION] = {"name": VERSION, "type": "int64", "index": False, "optional": True}
+        fields[VERSION] = {"name": VERSION, "type": "string", "index": False, "optional": True}
         for _name, provider in getAdapters((self.catalog,), IMappingProvider):
             for field in provider.get_fields():
                 fields.setdefault(field["name"], field)

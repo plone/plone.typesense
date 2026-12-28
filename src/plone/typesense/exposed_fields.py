@@ -11,7 +11,7 @@ from plone.app.dexterity.textindexer.indexer import dynamic_searchable_text_inde
 from plone.app.dexterity.textindexer.interfaces import IDynamicTextIndexExtender
 from plone.dexterity.interfaces import IDexterityFTI
 from plone.dexterity.schema import SCHEMA_CACHE
-from plone.dexterity.utils import iterSchemataForType, resolveDottedName
+from plone.dexterity.utils import resolveDottedName
 from plone.supermodel.utils import mergedTaggedValueList
 from zope.component import getSiteManager
 from zope.interface import providedBy
@@ -22,7 +22,7 @@ from plone.typesense.indexer_code import (
     get_source_names,
     get_used_names,
 )
-from plone.typesense.read_permissions import restricted_fields
+from plone.typesense.read_permissions import get_schemata_for_type, restricted_fields
 
 
 class ExposedPrivateFields(Exception):
@@ -62,7 +62,7 @@ def _find_exposed_fields():
         if not IDexterityFTI.providedBy(fti):
             continue
         portal_type = fti.getId()
-        fields = list(restricted_fields(iterSchemataForType(portal_type)))
+        fields = list(restricted_fields(get_schemata_for_type(portal_type)))
         if not fields:
             continue
         has_text_indexer = any(

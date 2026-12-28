@@ -49,6 +49,7 @@ whatever else the browser asks for.
 - **Items:** the roles, groups and local roles from `allowedRolesAndUsers`, and the publication
   dates unless the user may see inactive content. This is the filter of
   `portal_catalog.searchResults`. Like there, "Access contents information" decides, not "View".
+  See [below](#items-that-only-some-may-view) for items where this makes a difference.
 - **Fields of the hits:** the metadata columns of `portal_catalog`, as far as the collection has
   such a field. The full text is not one of them.
 - **Text snippets:** as set for highlighting in the control panel, none by default.
@@ -57,6 +58,22 @@ whatever else the browser asks for.
 
 A user can find out whether another user or group, whose id they know, may see an item that they
 see themselves. They cannot list these users and groups.
+
+## Items that only some may view
+
+"Access contents information" lets a user find an item, and "View" lets them read its content. The
+workflows of Plone grant both to the same users. If your workflow or a local role lets more users
+find an item than view it, Typesense only gets the metadata of this item:
+
+- `SearchableText` has the id, title, description and tags, but not the body or the text of files.
+  Snippets cannot show more than that.
+- Other text indexes and fields with the read permission `zope2.View` are missing.
+- Nobody finds the item by its content in Typesense, not even users who may view it.
+
+A changed permission has this effect right away, no matter whether anything else has changed.
+
+Indexes that you add yourself count as metadata, except for text indexes: `portal_catalog` answers
+everybody who finds the item as well.
 
 ## Fields with a read permission
 
@@ -74,9 +91,13 @@ directives.read_permission(salary="cmf.ReviewPortalContent")
   the item without it, so this includes your own indexers.
 - If `SearchableText` has moved to Typesense, nobody finds an item by the text in such a field any
   more.
-- If a behavior keeps the value in a storage of its own, Typesense does not get any text of that
-  item. Attributes and annotations are no problem.
-- `zope2.View` and `zope.Public` do not count as a read permission here.
+- If a behavior keeps the value in a storage of its own, it cannot be removed from the copy.
+  Typesense then only gets the metadata that Plone itself provides: dates, permissions, title,
+  description, tags and the like. Your own indexes stay empty for that item, and the log has a
+  warning. Attributes and annotations are no problem.
+- This includes behaviors that no form shows, because they are no `IFormFieldProvider`.
+- `zope.Public` does not count as a read permission here, and `zope2.View` only for
+  [items that not everybody may view](#items-that-only-some-may-view).
 
 Rebuild the collection after you add a read permission to a field. Before that, Typesense still has
 the old values.
@@ -140,6 +161,7 @@ def has_salary(obj):
 
 The check still refuses all other private fields in this indexer. Typesense gets the same result as
 `portal_catalog`. Without the declaration, an indexer that runs for Typesense never sees the value.
+This is also true if an index reads several indexers: each one only sees what it has declared.
 
 ### Showing them
 

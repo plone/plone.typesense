@@ -54,7 +54,12 @@ whatever else the browser asks for.
   such a field. The full text is not one of them.
 - **Text snippets:** as set for highlighting in the control panel, none by default.
 - **15 minutes:** a user who leaves a group can use the old key that long, and content that expires
-  stays visible that long. Changed permissions of an item count immediately.
+  stays visible that long. Changed permissions of an item count as soon as Typesense has stored
+  them. If it rejects the change or does not answer, Plone and new keys hide the item right away,
+  but a key that somebody already has still finds the old document until it expires.
+
+Leave the search-only API key empty if this delay is not acceptable, for example on a site with
+confidential content. Then no browser gets a key, and all searches go through Plone.
 
 A user can find out whether another user or group, whose id they know, may see an item that they
 see themselves. They cannot list these users and groups.
@@ -124,6 +129,9 @@ an older version of this package has built.
 Until step 3 is done, a search in Plone can still find the item by the old value, as in any Plone
 site. Close the site for visitors if that is not acceptable. Backups and snapshots of Typesense
 also keep the old values.
+
+A collection of an older version can also have the text of items that not everybody may view.
+Steps 1, 3 and 4 remove that as well.
 
 ### Keep them out of portal_catalog
 

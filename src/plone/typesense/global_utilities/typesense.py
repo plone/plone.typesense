@@ -23,6 +23,10 @@ DEFAULT_TIMEOUT_SECONDS = 10
 #: Typesense rejects a URL with more than 4000 characters.
 MAX_IDS_IN_URL = 50
 
+#: Characters in one import request.  The text of 100 PDF files can have more than 60 MB, and a busy
+#: Typesense would not store that within the timeout.
+MAX_REQUEST_SIZE = 5_000_000
+
 
 class TypesenseError(Exception):
     def __init__(self, reason, exit_status=1):
@@ -322,24 +326,39 @@ class TypesenseConnector:
             log.error("Typesense rejected document %s: %s", uid, result.get("error", result))
 
     def _import(self, objects, action, collection=None) -> list:
-        """Send all documents in one request and return ``(id, result)`` of the failures."""
+        """Send all documents and return ``(id, result)`` of the failures."""
         if not objects:
             return []
         if collection is None:
             self._ensure_collection()
             collection = self.collection_base_name
-        ts = self.get_client()
-        payload = "\n".join(json.dumps(obj) for obj in objects)
+        documents = self.get_client().collections[collection].documents
         log.debug("Bulk %s of %d documents.", action, len(objects))
-        # The filters use the exact keys: a readable value of another type can be dropped.
-        results = ts.collections[collection].documents.import_(
-            payload, {"action": action, "dirty_values": "coerce_or_drop"}
-        )
+        results = []
+        for payload in self._split_requests(map(json.dumps, objects)):
+            # The filters use the exact keys: a readable value of another type can be dropped.
+            response = documents.import_(
+                payload, {"action": action, "dirty_values": "coerce_or_drop"}
+            )
+            results += self._import_results(response)
         return [
             (obj["id"], result)
-            for obj, result in zip(objects, self._import_results(results))
+            for obj, result in zip(objects, results)
             if not result.get("success", False)
         ]
+
+    @staticmethod
+    def _split_requests(documents):
+        """Yield as many documents at once as fit into a request, but at least one."""
+        lines, size = [], 0
+        for line in documents:
+            if lines and size + len(line) > MAX_REQUEST_SIZE:
+                yield "\n".join(lines)
+                lines, size = [], 0
+            lines.append(line)
+            size += len(line)
+        if lines:
+            yield "\n".join(lines)
 
     @staticmethod
     def _import_results(results):

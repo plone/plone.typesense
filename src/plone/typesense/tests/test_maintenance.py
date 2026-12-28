@@ -275,11 +275,10 @@ class TestIndexBatchSize(MaintenanceBase):
     def imports(self):
         """The document count of each bulk import request, in order."""
         return [
-            len([line for line in body.split("\n") if line.strip()])
+            # The fake server has already parsed the only line of a request.
+            len(body.splitlines()) if isinstance(body, str) else 1
             for method, path, body, _q in self.server.requests
-            if method == "POST"
-            and path.rstrip("/").endswith("/documents/import")
-            and isinstance(body, str)
+            if method == "POST" and path.rstrip("/").endswith("/documents/import")
         ]
 
     def test_the_import_batch_follows_index_batch_size(self):
@@ -307,6 +306,19 @@ class TestIndexBatchSize(MaintenanceBase):
             len(self.imports()),
             "bulk_size still decided how the reindex was batched.",
         )
+
+    def test_large_documents_are_sent_in_several_requests(self):
+        """The text of many PDF files in one request would take longer than the timeout."""
+        api.portal.set_registry_record(f"{self.PREFIX}.index_batch_size", 100)
+        self.make_content(count=5)
+        self.server.reset()
+
+        with mock.patch("plone.typesense.global_utilities.typesense.MAX_REQUEST_SIZE", 1):
+            self.post("typesense-reindex-collection")
+
+        documents = self.imports()
+        self.assertEqual({1}, set(documents))
+        self.assertEqual(len(maintenance.typesense_uids()), len(documents))
 
     def unset(self, name):
         """Take a record away, as a site that has not upgraded still has it."""

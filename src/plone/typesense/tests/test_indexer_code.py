@@ -7,9 +7,13 @@ from plone.indexer import indexer
 from zope.interface import Interface
 
 import datetime
+import sys
 import unittest
 
+from plone.typesense import tests
 from plone.typesense.indexer_code import get_used_names
+
+helpers = sys.modules[__name__]
 
 
 class IBehavior(Interface):
@@ -79,6 +83,9 @@ READERS = {
     "a lambda": lambda obj: (lambda: obj.salary)(),
     "an inner function": read_inner,
     "a helper": lambda obj: helper(obj),
+    "a helper in a module": lambda obj: helpers.helper(obj),
+    "a helper in a nested module": lambda obj: tests.test_indexer_code.helper(obj),
+    "a class in a module": lambda obj: helpers.Reader(obj),
     "a decorated function": read_cached,
     "a method of the item": lambda obj: obj.get_total(),
     "a method of the class": Content.get_total,

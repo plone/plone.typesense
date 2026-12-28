@@ -115,5 +115,5 @@ class TestIndexesView(ControlPanelBase):
     def test_missing_documents_are_reported(self):
         self.server.documents[self.server.resolve("content")].clear()
         self.request.form.update(names=["Title"], replace="1")
-        self.assertEqual({"count": 3}, self.post("typesense-indexes").error.mapping)
+        self.assertIn("lacks 3 documents", self.post("typesense-indexes").error)
         self.assertEqual(set(), replaced_indexes(self.catalog))

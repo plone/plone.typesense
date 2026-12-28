@@ -5,6 +5,9 @@ work — it handed Plone objects to a connector that expects extracted dicts,
 re-sent the whole buffer after every single object, and was readable by anyone.
 """
 
+from collections import Counter
+from contextlib import ExitStack, contextmanager
+from sys import getrefcount
 from unittest import mock
 
 from AccessControl import Unauthorized
@@ -16,8 +19,12 @@ from plone.registry.interfaces import IRegistry
 from zope.component import getUtility
 from zope.interface import alsoProvides
 
-from plone.typesense import maintenance
-from plone.typesense.interfaces import IPloneTypesenseLayer
+from Products.ZCatalog.Catalog import Catalog
+
+from plone.typesense import maintenance, queueprocessor, read_permissions
+from plone.typesense import manager as manager_module
+from plone.typesense.interfaces import IPloneTypesenseLayer, ITypesenseManager
+from plone.typesense.replacement import replace_indexes
 from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
 
 
@@ -444,4 +451,130 @@ class TestReindexAtScale(MaintenanceBase):
             (pair for pair in maintenance.catalog_documents()), connector=self.connector
         )
 
-        self.assertGreaterEqual(indexed, 4)
+        self.assertGreaterEqual(indexed.count, 4)
+
+
+class TestWorkOfARebuild(MaintenanceBase):
+    """What a rebuild repeats for each item decides how long it takes on a large site."""
+
+    ITEMS = 6
+
+    def setUp(self):
+        super().setUp()
+        api.portal.set_registry_record(f"{PREFIX}.index_batch_size", 3)
+        self.make_content(count=self.ITEMS)
+        self.flush()
+        self.total = len(dict(maintenance.catalog_documents()))
+
+    @contextmanager
+    def count_calls(self, *names):
+        """Count the calls of functions, wherever a module has imported them."""
+        calls = Counter()
+        with ExitStack() as patches:
+            for name in names:
+                original = getattr(read_permissions, name)
+
+                def count(*args, name=name, original=original):
+                    calls[name] += 1
+                    return original(*args)
+
+                for module in (read_permissions, queueprocessor, maintenance):
+                    if getattr(module, name, None) is original:
+                        patches.enter_context(mock.patch.object(module, name, count))
+            yield calls
+
+    def test_the_schemata_are_read_once_per_batch(self):
+        batches = -(-self.total // 3)
+        documents = [*maintenance.catalog_documents()]
+        with self.count_calls("get_private_fields", "is_viewable") as calls:
+            maintenance.index_documents(documents, self.connector)
+        self.assertEqual({"get_private_fields": batches, "is_viewable": self.total}, dict(calls))
+
+    def test_a_single_change_looks_at_the_permission_once(self):
+        with self.count_calls("is_viewable") as calls:
+            self.portal["item-0"].reindexObject()
+            self.flush()
+        self.assertEqual({"is_viewable": 1}, dict(calls))
+
+    def test_a_field_that_becomes_private_between_two_batches(self):
+        catalog = api.portal.get_tool("portal_catalog")
+        documents = [*maintenance.catalog_documents()]
+        original, private = self.connector.index, set()
+
+        def index(*args):
+            private.add("Title")
+            return original(*args)
+
+        with (
+            mock.patch.object(queueprocessor, "get_restricted_names", lambda: {*private}),
+            mock.patch.object(maintenance, "get_restricted_names", lambda: {*private}),
+            mock.patch.object(self.connector, "index", index),
+        ):
+            self.connector.clear()
+            maintenance.index_documents(documents, self.connector)
+        titles = [bool(self.server.document_by_id(uid).get("Title")) for uid, _path in documents]
+        self.assertEqual([True] * 3 + [False] * (self.total - 3), titles)
+        self.assertIn("Title", catalog.indexes())
+
+    def test_the_records_are_not_kept(self):
+        """The number of records in memory must not depend on the size of the site."""
+        original, records = Catalog.__getitem__, []
+
+        def load(catalog, key):
+            record = original(catalog, key)
+            records.append(record)
+            return record
+
+        in_memory = []
+        with mock.patch.object(Catalog, "__getitem__", load):
+            for _document in maintenance.catalog_documents():
+                in_memory.append(sum(getrefcount(record) > 3 for record in records))
+        self.assertEqual(self.total, len(records))
+        self.assertLessEqual(max(in_memory), 1)
+
+
+class TestExport(MaintenanceBase):
+    """Typesense separates documents with line feeds, and leaves other separators as they are."""
+
+    TAGS = ("one\u2028two", "one\u2029two", "one\x85two", "Übung")
+
+    def setUp(self):
+        super().setUp()
+        self.page = api.content.create(
+            self.portal, "Document", "seite\u2028", title="Page", subject=self.TAGS
+        )
+        self.flush()
+
+    def test_a_synchronization(self):
+        maintenance.reindex_site()
+        self.flush()
+        result = maintenance.synchronize()
+        self.assertEqual((0, 0, 0), tuple(result[k] for k in ("missing", "outdated", "orphans")))
+
+    def test_the_values_of_an_index(self):
+        maintenance.reindex_site()
+        replace_indexes(["Subject", "getId"])
+        manager = getUtility(ITypesenseManager)
+        for limit in (manager_module.MAX_SEARCHES, 0):
+            with self.subTest(limit), mock.patch.object(manager_module, "MAX_SEARCHES", limit or 1):
+                manager_module._VALUES.clear()
+                self.assertEqual({tag: 1 for tag in self.TAGS}, manager.count_values("Subject"))
+
+
+class TestRememberedValues(MaintenanceBase):
+    def test_their_number_is_limited(self):
+        tags = [f"tag {number}" for number in range(8)]
+        for number, tag in enumerate(tags):
+            api.content.create(self.portal, "Document", f"page-{number}", subject=(tag, "all"))
+        self.flush()
+        maintenance.reindex_site()
+        expected = {**dict.fromkeys(tags, 1), "all": 8}
+        manager = getUtility(ITypesenseManager)
+        for limit in (100, 9, 4, 0):
+            with self.subTest(limit), mock.patch.object(manager_module, "MAX_VALUES", limit):
+                manager_module._VALUES.clear()
+                for _again in range(3):
+                    self.assertEqual(expected, manager.count_values("Subject"))
+                    self.assertLessEqual(len(manager_module._VALUES), limit)
+                    self.assertIn("Document", manager.count_values("portal_type"))
+                    self.assertLessEqual(len(manager_module._VALUES), limit)

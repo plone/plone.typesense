@@ -33,12 +33,15 @@ from plone.dexterity.fti import DexterityFTI
 from Products.PluginIndexes.FieldIndex.FieldIndex import FieldIndex
 from typesense.exceptions import TypesenseClientError
 from unittest import mock
+from plone.typesense.interfaces import ITypesenseManager
 from zope.component import getUtility
 
 from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import exact_key
 from plone.typesense.mapping import MappingAdapter
+from plone.typesense.read_permissions import get_private_fields
+from plone.typesense.read_permissions import remember_removed_fields
 from plone.typesense.scoped_search import _generate_scoped_key
 from plone.typesense.scoped_search import generate_scoped_search_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
@@ -418,6 +421,8 @@ class TestScopedKey(RealTypesenseBase):
         })
         self.addCleanup(lambda: self.admin.keys[self.parent["id"]].delete())
         self.set_registry(search_api_key=self.parent["value"])
+        maintenance.reindex_site()
+        self.flush()
 
     def tearDown(self):
         login(self.portal, TEST_USER_NAME)
@@ -556,6 +561,18 @@ class TestScopedKey(RealTypesenseBase):
             with self.assertRaises(typesense.exceptions.RequestUnauthorized):
                 self.hits(self.browser(key))
 
+    def test_deleting_the_search_key_locks_out_all_browsers(self):
+        parent = self.admin.keys.create({
+            "description": "plone.typesense test",
+            "actions": ["documents:search"],
+            "collections": [".*"],
+        })
+        browser = self.browser(generate_scoped_search_key(parent["value"], self.collection_name))
+        self.assertTrue(self.hits(browser))
+        self.admin.keys[parent["id"]].delete()
+        with self.assertRaises(typesense.exceptions.RequestUnauthorized):
+            self.hits(browser)
+
     def test_a_hit_has_the_metadata_columns_of_the_catalog(self):
         (hit,) = self.hits(q="public")
         document = hit["document"]
@@ -598,6 +615,8 @@ class TestPrivateFieldsInTheBrowser(RealTypesenseBase):
             self.portal, "person", id="jane", title="Jane", motto="carpe", salary="geheim93"
         )
         self.flush()
+        # A rebuild would refuse the index "salary", but these documents never had the value.
+        remember_removed_fields(self.catalog, get_private_fields())
 
     def test_a_hit_names_them_and_nobody_can_guess_them(self):
         keys = self.connector.get_client().keys
@@ -715,6 +734,63 @@ class TestWritePath(RealTypesenseBase):
             self.flush()
         found = self.catalog(Title="word", sort_on="sortable_title")
         self.assertEqual([kept.getId()], [brain.getId for brain in found])
+
+    def test_tags_with_unusual_line_separators(self):
+        tags = ("one\u2028two", "one\u2029two", "one\x85two")
+        self.make("page", "Aardvark", subject=tags)
+        self.flush()
+        manager = getUtility(ITypesenseManager)
+        exported = manager._export("", ["Subject"])
+        self.assertIn(sorted(tags), [sorted(page.get("Subject") or ()) for page in exported])
+
+    def test_text_that_only_some_may_view(self):
+        page = self.make("page", "Aardvark", body="zimtschnecke")
+        self.flush()
+        documents = self.collection().documents
+        for viewers, found in ((["Manager"], []), (["Anonymous"], ["Aardvark"])):
+            page.manage_permission("Access contents information", ["Anonymous"])
+            page.manage_permission("View", viewers)
+            page.reindexObjectSecurity()
+            self.flush()
+            stored = json.dumps(documents[api.content.get_uuid(page)].retrieve())
+            self.assertEqual(bool(found), "zimtschnecke" in stored)
+            search = {"q": "zimtschnecke", "query_by": "SearchableText,Title,Description"}
+            self.assertEqual(len(found), self.raw_search(**search)["found"])
+            logout()
+            self.assertEqual(found, self.titles(self.catalog(SearchableText="zimtschnecke")))
+            self.assertEqual(["Aardvark"], self.titles(self.catalog(SearchableText="aardvark")))
+            login(self.portal, TEST_USER_NAME)
+
+    def test_a_retraction_that_typesense_rejects_is_hidden(self):
+        workflow = api.portal.get_tool("portal_workflow")
+        workflow.setChainForPortalTypes(("Document",), ("simple_publication_workflow",))
+        page = self.make("page", "Aardvark")
+        api.content.transition(page, "publish")
+        self.flush()
+        uuid = api.content.get_uuid(page)
+        # Plone does not send this field, so Typesense refuses to replace a document.
+        ids = maintenance.typesense_uids(self.connector)
+        self.connector.update([{"id": id_, "required": "yes"} for id_ in ids])
+        dropped, required = {"name": "required", "drop": True}, {"name": "required", "type": "string"}
+        self.collection().update({"fields": [dropped, required]})
+        with self.assertLogs("plone.typesense", "ERROR"):
+            api.content.transition(page, "retract")
+            page.reindexObject()
+            self.flush()
+        stored = self.collection().documents[uuid]
+        self.assertEqual("published", stored.retrieve()["review_state"])
+        logout()
+        for query in ({}, {"sort_on": "getObjPositionInParent"}):
+            self.assertEqual([], self.titles(self.catalog(Title="aardvark", **query)))
+
+        login(self.portal, TEST_USER_NAME)
+        self.collection().update({"fields": [dropped]})
+        self.make("other", "Other")
+        self.flush()
+        self.assertEqual("private", stored.retrieve()["review_state"])
+        self.assertEqual(["Aardvark"], self.titles(self.catalog(Title="aardvark")))
+        logout()
+        self.assertEqual([], self.titles(self.catalog(Title="aardvark")))
 
 
 class TestUnknownDocuments(RealTypesenseBase):

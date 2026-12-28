@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
-"POT-Creation-Date: 2026-12-27 23:37+0000\n"
+"POT-Creation-Date: 2026-12-28 14:37+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI +ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14,8 +14,18 @@ msgstr ""
 "Preferred-Encodings: utf-8 latin1\n"
 "Domain: DOMAIN\n"
 
-#: ../views/typesense_sync.pt:56
+#: ../views/typesense_convert.pt:28
+#: ../views/typesense_reindex_collection.pt:28
+#: ../views/typesense_sync.pt:28
+msgid "${count} documents are not up to date. Searches leave them out until they are sent again, the log names them."
+msgstr ""
+
+#: ../views/typesense_sync.pt:61
 msgid "${count} documents changed while Typesense did not answer. Searches leave them out until they are sent, which happens now or with one of the next changes."
+msgstr ""
+
+#: ../exposed_fields.py:68
+msgid "'${name}' of the content type '${type}' (${permission})"
 msgstr ""
 
 #: ../controlpanels/typesense_controlpanel/controlpanel.py:83
@@ -42,7 +52,7 @@ msgstr ""
 msgid "By default a failing Typesense search is logged and the query falls back to portal_catalog. There, an index that Typesense has taken over finds nothing. Enable this while developing to see the error instead."
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:81
+#: ../controlpanels/typesense_controlpanel/form.py:79
 msgid "Cancel"
 msgstr ""
 
@@ -50,20 +60,24 @@ msgstr ""
 msgid "Catalog"
 msgstr ""
 
-#: ../views/typesense_sync.pt:28
+#: ../views/typesense_sync.pt:33
 msgid "Catalog documents"
 msgstr ""
 
-#: ../views/typesense_reindex_collection.pt:32
+#: ../views/typesense_reindex_collection.pt:37
 msgid "Catalogued objects"
 msgstr ""
 
-#: ../views/typesense_convert.pt:28
-#: ../views/typesense_reindex_collection.pt:28
+#: ../exposed_fields.py:38
+msgid "Change catalog.xml, the schema or the indexer, and remove from existing sites what they have already. If the index, the column or the indexer belongs to other content, rename the field. If the result of an indexer gives nothing private away, mark it with plone.typesense.indexer_code.allow_private_fields. See 'Fields with a read permission' in docs/browser-search.md of plone.typesense."
+msgstr ""
+
+#: ../views/typesense_convert.pt:33
+#: ../views/typesense_reindex_collection.pt:33
 msgid "Collection"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:93
+#: ../controlpanels/typesense_controlpanel/form.py:92
 msgid "Connection success, Typesense is healthy."
 msgstr ""
 
@@ -75,7 +89,11 @@ msgstr ""
 msgid "Conversion complete"
 msgstr ""
 
-#: ../views/typesense_convert.pt:52
+#: ../views/typesense_convert.pt:26
+msgid "Conversion incomplete"
+msgstr ""
+
+#: ../views/typesense_convert.pt:57
 msgid "Convert Catalog"
 msgstr ""
 
@@ -83,8 +101,8 @@ msgstr ""
 msgid "Convert Catalog to Typesense"
 msgstr ""
 
-#: ../views/typesense_convert.pt:32
-#: ../views/typesense_reindex_collection.pt:36
+#: ../views/typesense_convert.pt:37
+#: ../views/typesense_reindex_collection.pt:41
 msgid "Documents indexed"
 msgstr ""
 
@@ -168,7 +186,7 @@ msgstr ""
 msgid "Markup put before each matched term in a result snippet."
 msgstr ""
 
-#: ../views/typesense_sync.pt:36
+#: ../views/typesense_sync.pt:41
 msgid "Missing / outdated / indexed"
 msgstr ""
 
@@ -180,11 +198,11 @@ msgstr ""
 msgid "Name of Typesense collection"
 msgstr ""
 
-#: ../global_utilities/typesense.py:202
+#: ../global_utilities/typesense.py:227
 msgid "No Typesense API key(s) configured"
 msgstr ""
 
-#: ../global_utilities/typesense.py:251
+#: ../global_utilities/typesense.py:276
 msgid "Not Found - The requested resource is not found."
 msgstr ""
 
@@ -214,7 +232,7 @@ msgstr ""
 msgid "Optional. A search-only key is required by @@typesense-scoped-search-key, which hands browser clients a key scoped to their own permissions. Never put the admin key here."
 msgstr ""
 
-#: ../views/typesense_sync.pt:44
+#: ../views/typesense_sync.pt:49
 msgid "Orphans / deleted"
 msgstr ""
 
@@ -226,11 +244,11 @@ msgstr ""
 msgid "Raise search exceptions"
 msgstr ""
 
-#: ../views/typesense_indexes.py:57
+#: ../views/typesense_indexes.py:47
 msgid "Recommended: saves the most space and makes saving faster."
 msgstr ""
 
-#: ../views/typesense_reindex_collection.pt:53
+#: ../views/typesense_reindex_collection.pt:58
 msgid "Reindex"
 msgstr ""
 
@@ -242,6 +260,10 @@ msgstr ""
 msgid "Reindex failed"
 msgstr ""
 
+#: ../views/typesense_reindex_collection.pt:26
+msgid "Reindex incomplete"
+msgstr ""
+
 #: ../views/typesense_reindex_collection.pt:10
 msgid "Reindex the Typesense collection"
 msgstr ""
@@ -250,7 +272,7 @@ msgstr ""
 msgid "Retry interval (seconds)"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:47
+#: ../controlpanels/typesense_controlpanel/form.py:44
 msgid "Save"
 msgstr ""
 
@@ -262,11 +284,11 @@ msgstr ""
 msgid "Select"
 msgstr ""
 
-#: ../views/typesense_reindex_collection.pt:43
+#: ../views/typesense_reindex_collection.pt:48
 msgid "Sends every catalogued object to a new collection. Searches use the old one until all documents are there."
 msgstr ""
 
-#: ../views/typesense_indexes.py:59
+#: ../views/typesense_indexes.py:49
 msgid "Stays in the catalog: Plone needs it to protect content at any time."
 msgstr ""
 
@@ -274,11 +296,15 @@ msgstr ""
 msgid "Synchronization complete"
 msgstr ""
 
-#: ../views/typesense_sync.pt:66
+#: ../views/typesense_sync.pt:26
+msgid "Synchronization incomplete"
+msgstr ""
+
+#: ../views/typesense_sync.pt:71
 msgid "Synchronize"
 msgstr ""
 
-#: ../views/base.py:50
+#: ../views/base.py:51
 msgid "The Typesense integration is disabled. Enable it in the Typesense control panel first."
 msgstr ""
 
@@ -290,7 +316,11 @@ msgstr ""
 msgid "The fields come from the indexes of portal_catalog. Add options here, such as a facet, a language for stemming, or fields of your own. Saving a change rebuilds the collection."
 msgstr ""
 
-#: ../views/typesense_convert.pt:41
+#: ../services/private_fields.py:27
+msgid "The parameter UID is missing."
+msgstr ""
+
+#: ../views/typesense_convert.pt:46
 msgid "This builds a new Typesense collection from the Plone catalog, which then replaces the existing one. Searches use the existing one until then. It may take a long time for large sites."
 msgstr ""
 
@@ -302,7 +332,7 @@ msgstr ""
 msgid "Typesense Admin API key"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:45
+#: ../controlpanels/typesense_controlpanel/form.py:42
 #: ../profiles/default/controlpanel.xml
 msgid "Typesense Controlpanel"
 msgstr ""
@@ -327,23 +357,31 @@ msgstr ""
 msgid "Typesense answers for these indexes now:"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:95
+#: ../controlpanels/typesense_controlpanel/form.py:94
 msgid "Typesense answers, but it is not healthy."
+msgstr ""
+
+#: ../replacement.py:30
+msgid "Typesense cannot replace these indexes: ${names}"
 msgstr ""
 
 #: ../controlpanels/typesense_controlpanel/controlpanel.py:68
 msgid "Typesense connection timeout"
 msgstr ""
 
-#: ../views/typesense_sync.pt:32
+#: ../maintenance.py:138
+msgid "Typesense did not store ${count} documents, the old collection stays in use."
+msgstr ""
+
+#: ../views/typesense_sync.pt:37
 msgid "Typesense documents"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:70
+#: ../controlpanels/typesense_controlpanel/form.py:68
 msgid "Typesense error: ${error}"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:72
+#: ../controlpanels/typesense_controlpanel/form.py:70
 msgid "Typesense has ${indexed} of ${count} documents."
 msgstr ""
 
@@ -351,7 +389,7 @@ msgstr ""
 msgid "Typesense integration enabled"
 msgstr ""
 
-#: ../views/typesense_indexes.py:33
+#: ../replacement.py:42
 msgid "Typesense lacks ${count} documents. Rebuild the collection first."
 msgstr ""
 
@@ -359,11 +397,11 @@ msgstr ""
 msgid "Typesense search-only API key"
 msgstr ""
 
-#: ../global_utilities/typesense.py:256
+#: ../global_utilities/typesense.py:281
 msgid "Unable to connect :"
 msgstr ""
 
-#: ../global_utilities/typesense.py:254
+#: ../global_utilities/typesense.py:279
 msgid "Unauthorized - Your API key is wrong."
 msgstr ""
 
@@ -371,7 +409,7 @@ msgstr ""
 msgid "Uninstalls the plone.typesense add-on."
 msgstr ""
 
-#: ../views/typesense_convert.pt:40
+#: ../views/typesense_convert.pt:45
 msgid "Warning"
 msgstr ""
 
@@ -379,12 +417,20 @@ msgstr ""
 msgid "Which fields Typesense returns snippets for. One per line."
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:103
+#: ../controlpanels/typesense_controlpanel/form.py:102
 msgid "choose indexes"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:98
+#: ../controlpanels/typesense_controlpanel/form.py:97
 msgid "clear and rebuild"
+msgstr ""
+
+#: ../exposed_fields.py:97
+msgid "do not mark it as searchable"
+msgstr ""
+
+#: ../exposed_fields.py:114
+msgid "do not read it in ${path} for '${name}'"
 msgstr ""
 
 #: ../configure.zcml:28
@@ -399,6 +445,18 @@ msgstr ""
 msgid "plone.typesense: upgrade to 4"
 msgstr ""
 
-#: ../controlpanels/typesense_controlpanel/form.py:85
+#: ../exposed_fields.py:34
+msgid "portal_catalog must not have private fields. It does not check their read permission, so everybody who finds an item could read or guess them:"
+msgstr ""
+
+#: ../exposed_fields.py:104
+msgid "remove the index '${name}'"
+msgstr ""
+
+#: ../exposed_fields.py:109
+msgid "remove the metadata column '${name}'"
+msgstr ""
+
+#: ../controlpanels/typesense_controlpanel/form.py:83
 msgid "test connection"
 msgstr ""

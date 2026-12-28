@@ -9,15 +9,20 @@ from unittest.mock import patch
 from plone import api
 from plone.app.testing import TEST_USER_ID, TEST_USER_NAME, login, logout
 
+from plone.typesense import maintenance
 from plone.typesense.indexes import exact_key
-from plone.typesense.interfaces import IndexingActions, Unsupported
+from plone.typesense.interfaces import Unsupported
 from plone.typesense.queueprocessor import remember_unsent
+from plone.typesense.read_permissions import remember_removed_fields
 from plone.typesense.scoped_search import (
     KEY_LIFETIME,
+    OutdatedCollection,
     _generate_scoped_key,
     generate_scoped_search_key,
 )
 from plone.typesense.tests.test_end_to_end_indexing import PREFIX, TypesenseEndToEndBase
+
+READ_PERMISSIONS = "plone.typesense.read_permissions"
 
 
 class TestGenerateScopedKey(unittest.TestCase):
@@ -83,6 +88,7 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
     def setUp(self):
         super().setUp()
         api.portal.set_registry_record(f"{PREFIX}.search_api_key", "search-key-12345")
+        maintenance.reindex_site()
         self.addCleanup(logout)
 
     def get(self):
@@ -136,9 +142,7 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
 
     def test_documents_with_old_permissions_are_hidden(self):
         catalog = api.portal.get_tool("portal_catalog")
-        actions = IndexingActions()
-        actions.remember_path("retracted", "/plone/retracted")
-        remember_unsent(catalog, actions)
+        remember_unsent(catalog, {"retracted": {"/plone/retracted"}})
         self.assertIn("id:!=[`retracted`]", self.get()[1]["filter_by"])
 
     def test_there_is_no_key_without_a_complete_setup(self):
@@ -162,6 +166,19 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
 
 
 class TestGenerateScopedSearchKey(TypesenseEndToEndBase):
+    def setUp(self):
+        super().setUp()
+        maintenance.reindex_site()
+
+    def test_raises_with_an_old_collection(self):
+        remember_removed_fields(api.portal.get_tool("portal_catalog"), [("person", "salary")])
+        generate_scoped_search_key("key-12345", "content")
+        with (
+            patch(f"{READ_PERMISSIONS}.get_private_fields", return_value={("person", "grade")}),
+            self.assertRaises(OutdatedCollection),
+        ):
+            generate_scoped_search_key("key-12345", "content")
+
     def test_raises_without_search_key(self):
         for key in ("", None):
             with self.assertRaises(ValueError):

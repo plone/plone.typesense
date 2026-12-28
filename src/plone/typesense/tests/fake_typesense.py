@@ -38,6 +38,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
 
+    # Otherwise the body waits 40 ms for the client to acknowledge the headers.
+    disable_nagle_algorithm = True
+
     # Silence per-request logging to stderr during test runs.
     def log_message(self, format, *args):  # noqa: A002
         pass
@@ -109,6 +112,8 @@ class FakeTypesenseServer:
         self.documents = {}  # collection name -> {id: doc}
         self.aliases = {}  # alias name -> collection name
         self.requests = []  # (method, path, parsed body, query params)
+        self.rejected = set()  # (import action, document id) that get an error
+        self.unanswered = set()  # document ids that are not stored and get no answer
         self._httpd = None
         self._thread = None
         self._connections = set()
@@ -123,7 +128,10 @@ class FakeTypesenseServer:
         # Come back on the same port after a stop(), so a test that takes a
         # node away and gives it back does not have to reconfigure the client.
         self._requested_port = self.port
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        # stop() waits for the next poll, and nearly every test stops a server.
+        self._thread = threading.Thread(
+            target=self._httpd.serve_forever, args=(0.01,), daemon=True
+        )
         self._thread.start()
         return self
 
@@ -176,6 +184,8 @@ class FakeTypesenseServer:
         self.documents.clear()
         self.aliases.clear()
         self.requests.clear()
+        self.rejected.clear()
+        self.unanswered.clear()
 
     def mirror(self, other):
         """Share collection state with ``other``, the way replicas do.
@@ -383,7 +393,9 @@ class FakeTypesenseServer:
         filter_by = (params.get("filter_by") or [""])[0]
         docs = [doc for doc in store.values() if evaluate_filter(filter_by, doc)]
         fields = _included_fields(params)
-        return 200, "\n".join(json.dumps(_only(doc, fields)) for doc in docs), True
+        return 200, "\n".join(
+                json.dumps(_only(doc, fields), ensure_ascii=False) for doc in docs
+            ), True
 
     def _handle_import(self, store, body, schema=None, action="create"):
         lines = [line for line in (body or "").split("\n") if line.strip()]
@@ -395,6 +407,11 @@ class FakeTypesenseServer:
                 results.append(json.dumps({"success": False, "error": str(exc)}))
                 continue
             doc_id = str(doc.get("id", len(store)))
+            if doc_id in self.unanswered:
+                continue
+            if (action, doc_id) in self.rejected:
+                results.append(json.dumps({"code": 400, "error": "Rejected.", "success": False}))
+                continue
             if action == "update":
                 if doc_id not in store:
                     error = f"Could not find a document with id: {doc_id}"

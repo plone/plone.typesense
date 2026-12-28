@@ -102,8 +102,15 @@ index would break the search page, collections and `@search`.
   5,000 hits.
 - **`portal_catalog` answers the query** if it uses no replaced index.
 
-The results are the same as before, with two exceptions: the best matches are ranked by Typesense,
-and results with the same sort value can come in another order.
+The results are the same as before, with three exceptions:
+
+- The best matches are ranked by Typesense.
+- Results with the same sort value can come in another order.
+- A query with nothing but `not` for an index, such as `{"Subject": {"not": "food"}}`, always gives
+  the same answer: it leaves out items without any tag, unless the query also searches a text. The
+  answer of ZCatalog depends on the index it asks first, and it changes this order after it has
+  measured how long each index takes. With a tag that no item has, it leaves out items without any
+  tag even if the query searches a text.
 
 ## When Typesense does not answer
 
@@ -112,6 +119,9 @@ and results with the same sort value can come in another order.
   show content nobody may see.
 - Content can be saved. `portal_catalog` remembers which documents Typesense did not get. Searches
   leave them out until they are sent, with one of the next changes or by `@@typesense-sync`.
+- The same happens to a single document that Typesense rejects, or whose values an indexer cannot
+  read. It stays hidden until Typesense confirms the complete document, or its removal. The log
+  has the reason.
 - The first request waits until the client gives up. After that Plone does without Typesense for
   ten seconds before it tries again.
 
@@ -119,13 +129,17 @@ and results with the same sort value can come in another order.
 
 - `UID`, `path`, `allowedRolesAndUsers` and `effectiveRange` stay in the catalog. Plone updates the
   permissions below a folder with a search for its path. If Typesense did not answer, that content
-  would keep its old permissions.
+  would keep its old permissions. `replace_indexes` only accepts them with `is_experiment=True`.
 - The position in a folder is not stored in any index. Plone reads it from the folder.
 - Typesense has no transactions. If a request searches after it has changed content, others can
   find that change for a moment, before the request is finished or after it has failed.
-- If others change content during a rebuild, only the old collection gets those changes. The
-  maintenance pages look for them afterwards. After an upgrade step or a rebuild from Python, run
-  `@@typesense-sync`.
+- If others change content during a rebuild, only the old collection gets those changes. The new
+  one starts without these items, so it never shows an older state of them. The maintenance pages
+  send them afterwards. After an upgrade step or a rebuild from Python, run `@@typesense-sync`.
+- If Typesense rejects a document during a rebuild, the old collection stays in use. Content that
+  an indexer cannot read is left out. The maintenance pages count such items, and the log names
+  them. `@typesense-sync` and `@typesense-rebuild` answer with the status `incomplete` and a
+  `failed_count` then.
 - A range of texts, such as all titles from A to F, has no equivalent in Typesense. The stand-in
   loads all values for it, which takes 7 seconds for 53,219 items. Better keep `sortable_title` in the catalog if you use
   such queries.

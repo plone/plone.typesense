@@ -10,6 +10,7 @@ from Products.Five.browser import BrowserView
 
 from plone.typesense import _
 from plone.typesense import log
+from plone.typesense.errors import get_error_text
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from zope.component import getUtility
 
@@ -56,5 +57,5 @@ class MaintenanceView(BrowserView):
             return operation()
         except Exception as exc:  # NOQA W0703
             log.error("Typesense maintenance operation failed", exc_info=True)
-            self.error = str(exc)
+            self.error = get_error_text(exc, self.request)
             return None

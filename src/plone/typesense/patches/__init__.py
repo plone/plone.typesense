@@ -9,6 +9,7 @@ from Acquisition import aq_base
 from plone.indexer.interfaces import IIndexableObjectWrapper
 from plone.typesense import log
 from plone.typesense import maintenance
+from plone.typesense.exposed_fields import check_private_fields
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.manager import TypesenseManager
 from plone.typesense.queueprocessor import document_id
@@ -114,13 +115,16 @@ def clearFindAndRebuild(self):
     processor = _get_processor(self)
     if processor is None:
         return self._old_clearFindAndRebuild()
-    with processor.paused():
-        result = self._old_clearFindAndRebuild()
-        processQueue()
-    try:
-        maintenance.reindex_site()
-    except Exception:  # NOQA W0703 - the documents of the old collection are still right
-        log.exception("Typesense keeps the old collection.")
+    # Otherwise this would only be logged below, and Typesense would keep the values.
+    check_private_fields()
+    with maintenance.latest_catalog() as before:
+        with processor.paused():
+            result = self._old_clearFindAndRebuild()
+            processQueue()
+        try:
+            maintenance.reindex_site(before=before)
+        except Exception:  # NOQA W0703 - the documents of the old collection are still right
+            log.exception("Typesense keeps the old collection.")
     return result
 
 

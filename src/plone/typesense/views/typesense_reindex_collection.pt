@@ -22,7 +22,12 @@
     <tal:results tal:condition="view/reindex_results|nothing">
       <div class="portalMessage info"
            tal:define="results view/reindex_results">
-        <strong i18n:translate="">Reindex complete</strong>
+        <strong tal:condition="not:results/failed" i18n:translate="">Reindex complete</strong>
+        <strong tal:condition="results/failed" i18n:translate="">Reindex incomplete</strong>
+        <p tal:condition="results/failed" i18n:translate="">
+          <span tal:replace="results/failed" i18n:name="count">3</span> documents are not up to date.
+          Searches leave them out until they are sent again, the log names them.
+        </p>
         <table class="listing">
           <tr>
             <th i18n:translate="">Collection</th>

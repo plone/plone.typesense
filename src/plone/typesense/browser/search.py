@@ -19,15 +19,19 @@ class TypesenseSearchView(BrowserView):
     This view:
     1. Reads search parameters from the request without Plone's
        query mangling (no wildcard injection, no term splitting).
+       It only takes the indexes of portal_catalog, sorting and batching.
     2. Passes them through the TypesenseManager.search() pipeline.
     3. Returns results as a standard Plone lazy catalog result set,
        compatible with existing search templates.
     """
 
-    # Parameters that are NOT search query fields
+    #: Sorting and batching.
     _meta_params = frozenset({
         "b_start", "b_size", "sort_on", "sort_order", "sort_limit",
     })
+
+    #: Plone decides what a visitor finds, ``show_inactive`` is only for trusted code.
+    _security_criteria = frozenset({"allowedRolesAndUsers", "effectiveRange"})
 
     def __call__(self):
         """Execute search and return results via the template."""
@@ -53,17 +57,13 @@ class TypesenseSearchView(BrowserView):
 
         Preserves the raw SearchableText without mangling.
         """
-        form = self.request.form
+        indexes = {*api.portal.get_tool("portal_catalog").indexes()} - self._security_criteria
         query = {}
-
-        for key, value in form.items():
-            if not value:
-                continue
-            # Skip internal Zope/Plone parameters
-            if key.startswith("_") or key.startswith("form."):
-                continue
-            query[key] = value
-
+        for key, value in self.request.form.items():
+            # ZCatalog also reads the options of an index from keys such as "created_range".
+            is_criterion = key in indexes or key.rpartition("_")[0] in indexes
+            if value and (is_criterion or key in self._meta_params):
+                query[key] = value
         return query
 
     @property

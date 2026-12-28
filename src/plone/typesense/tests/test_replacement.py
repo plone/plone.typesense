@@ -69,7 +69,7 @@ class ReplacementTestCase(TypesenseEndToEndBase):
         api.content.transition(self.page, "publish")
         self.flush()
         maintenance.reindex_site()
-        replace_indexes(self.replaced)
+        replace_indexes(self.replaced, is_experiment=True)
         self.flush()
 
     def create(self, id_, title, **values):
@@ -392,6 +392,15 @@ class TestReplacing(TypesenseEndToEndBase):
         with self.assertRaisesRegex(ValueError, "getObjPositionInParent"):
             replace_indexes(["Title", "getObjPositionInParent"])
         self.assertEqual(set(), replaced_indexes(self.catalog))
+
+    def test_the_indexes_that_protect_content_stay_in_the_catalog(self):
+        maintenance.reindex_site()
+        for name in ("UID", "path", "allowedRolesAndUsers", "effectiveRange"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, name):
+                replace_indexes(["Title", name])
+        self.assertEqual(set(), replaced_indexes(self.catalog))
+        replace_indexes(["path"], is_experiment=True)
+        self.assertEqual({"path"}, replaced_indexes(self.catalog))
 
     def test_replacing_routes_the_queries(self):
         maintenance.reindex_site()

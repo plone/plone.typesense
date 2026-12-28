@@ -15,6 +15,7 @@ from plone.typesense import maintenance
 from plone.typesense.replacement import is_replaceable, replace_indexes, restore_indexes
 from plone.typesense.tests.catalog_queries import build_queries
 from plone.typesense.tests.test_real_typesense_contract import RealTypesenseBase, _richtext
+from Products.ZCatalog.plan import PriorityMap
 
 TEXTS = ("Title", "Description", "SearchableText")
 TOPICS = (
@@ -80,6 +81,9 @@ class TestSameResultsAsTheCatalog(RealTypesenseBase):
         for user in (None, TEST_USER_NAME):
             logout() if user is None else login(self.portal, user)
             for name, query in queries.items():
+                # ZCatalog finds other items for "not" once it has timed or cached a query.
+                PriorityMap.clear()
+                self.layer["request"].other.pop("__catalog_cache__", None)
                 result = self.catalog(**query)
                 answers[user, name] = (
                     result.actual_result_count,
@@ -115,7 +119,7 @@ class TestSameResultsAsTheCatalog(RealTypesenseBase):
 
         api.portal.set_registry_record("plone.typesense.typesense_controlpanel.enabled", True)
         maintenance.reindex_site()
-        replace_indexes(names)
+        replace_indexes(names, is_experiment=True)
         transaction.commit()
 
         for name, counts in values.items():

@@ -22,7 +22,12 @@
     <tal:results tal:condition="view/convert_results|nothing">
       <div class="portalMessage info"
            tal:define="results view/convert_results">
-        <strong i18n:translate="">Conversion complete</strong>
+        <strong tal:condition="not:results/failed" i18n:translate="">Conversion complete</strong>
+        <strong tal:condition="results/failed" i18n:translate="">Conversion incomplete</strong>
+        <p tal:condition="results/failed" i18n:translate="">
+          <span tal:replace="results/failed" i18n:name="count">3</span> documents are not up to date.
+          Searches leave them out until they are sent again, the log names them.
+        </p>
         <table class="listing">
           <tr>
             <th i18n:translate="">Collection</th>

@@ -12,6 +12,7 @@ from plone.restapi.deserializer.controlpanels import ControlpanelDeserializeFrom
 from plone.restapi.interfaces import IDeserializeFromJson
 from plone.typesense import _, log, maintenance
 from plone.typesense.controlpanels.typesense_controlpanel.controlpanel import ITypesenseControlpanel
+from plone.typesense.errors import get_error_text
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.interfaces import IPloneTypesenseLayer
 from plone.typesense.replacement import restore_indexes
@@ -63,13 +64,14 @@ class TypesenseControlpanel(RegistryEditForm):
                 return
         except Exception as error:  # NOQA W0703 - the settings can be corrected in this form
             log.exception("Could not rebuild the collection")
-            self._show(_("Typesense error: ${error}", mapping={"error": str(error)}), "error")
+            text = get_error_text(error, self.request)
+            self._show(_("Typesense error: ${error}", mapping={"error": text}), "error")
         else:
             message = _(
                 "Typesense has ${indexed} of ${count} documents.",
                 mapping={"indexed": result["indexed"], "count": result["catalog_count"]},
             )
-            self._show(message, "info")
+            self._show(message, "warning" if result["failed"] else "info")
 
     def _show(self, message, kind):
         IStatusMessage(self.request).addStatusMessage(message, kind)
@@ -83,7 +85,8 @@ class TypesenseControlpanel(RegistryEditForm):
         try:
             healthy = getUtility(ITypesenseConnector).get_client().operations.is_healthy()
         except Exception as error:  # NOQA W0703
-            self._show(_("Typesense error: ${error}", mapping={"error": str(error)}), "error")
+            text = get_error_text(error, self.request)
+            self._show(_("Typesense error: ${error}", mapping={"error": text}), "error")
         else:
             if healthy:
                 self._show(_("Connection success, Typesense is healthy."), "info")

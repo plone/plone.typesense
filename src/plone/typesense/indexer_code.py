@@ -54,9 +54,10 @@ def get_source_names(index):
 def get_used_names(indexer, content_class):
     """Return the names of all attributes and all strings in the code of an indexer.
 
-    This follows functions and classes of the same package, and methods that the content class has
-    from this package or its own. It misses names that are put together at runtime, and what other
-    packages read.
+    This follows functions and classes of the same package, also through a module such as
+    ``helpers.read(obj)``, and methods that the content class has from this package or its own. It
+    misses names that are put together at runtime, what a function imports itself, methods of other
+    objects, and what other packages read.
     """
     names, seen = set(), set()
     class_package = _get_package(content_class.__module__)
@@ -66,11 +67,10 @@ def get_used_names(indexer, content_class):
         if function in seen:
             continue
         seen.add(function)
-        attributes, strings, variables = _read_code(function.__code__, function.__globals__)
+        attributes, strings, used_items = _read_code(function.__code__, function.__globals__)
         names |= attributes | strings
         package = _get_package(function.__module__)
-        for name in variables:
-            used = function.__globals__.get(name)
+        for used in used_items:
             if _get_package(getattr(used, "__module__", None)) == package:
                 pending += _get_functions(used)
         for name in attributes:
@@ -102,26 +102,31 @@ def _get_functions(item):
 
 
 def _read_code(code, module_globals):
-    attributes, strings, variables = set(), set(), set()
+    """Return the attributes, the strings and the global objects that a piece of code uses."""
+    attributes, strings, used_items = set(), set(), []
     owner = None
     for instruction in dis.get_instructions(code):
-        name, is_module = instruction.argval, isinstance(owner, ModuleType)
+        name, module = instruction.argval, owner
         owner = None
         if instruction.opname in ("LOAD_ATTR", "LOAD_METHOD", "LOAD_SUPER_ATTR"):
-            # The "date" of "datetime.date" is no field.
-            if not is_module:
+            if isinstance(module, ModuleType):
+                # The "date" of "datetime.date" is no field.
+                owner = getattr(module, name, None)
+                used_items.append(owner)
+            else:
                 attributes.add(name)
         elif instruction.opname in ("LOAD_GLOBAL", "LOAD_NAME"):
-            variables.add(name)
             owner = module_globals.get(name)
+            used_items.append(owner)
     for constant in _flatten(code.co_consts):
         if isinstance(constant, str):
             strings.add(constant)
         elif isinstance(constant, CodeType):
-            more = _read_code(constant, module_globals)
-            for found, new in zip((attributes, strings, variables), more):
-                found |= new
-    return attributes, strings, variables
+            more_attributes, more_strings, more_items = _read_code(constant, module_globals)
+            attributes |= more_attributes
+            strings |= more_strings
+            used_items += more_items
+    return attributes, strings, used_items
 
 
 def _flatten(constants):

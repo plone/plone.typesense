@@ -200,11 +200,11 @@ class TypesenseManager:
         return pages
 
     def get_document(self, hit: dict) -> dict:
-        """Return all fields of the document of a hit."""
+        """Return the document of a hit without its full text."""
         connector = self.connector
         documents = connector.get_client().collections[connector.collection_base_name].documents
         try:
-            return documents[hit["id"]].retrieve()
+            return documents[hit["id"]].retrieve({"exclude_fields": "SearchableText"})
         except Exception:  # NOQA W0703 - the hit itself is good enough
             log.debug("Could not load the document %r", hit)
             return hit

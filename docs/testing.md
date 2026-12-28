@@ -4,7 +4,7 @@
 .venv/bin/python -m pytest
 ```
 
-That is **506 passed, 57 skipped**. 54 of the skips are the tests that need a real
+That is **507 passed, 61 skipped**. 58 of the skips are the tests that need a real
 Typesense server, 3 need `pdftotext` or optional PDF and Word libraries; everything else runs against an in-process fake
 (`src/plone/typesense/tests/fake_typesense.py`) that speaks the Typesense wire
 protocol, evaluates `filter_by` and `sort_by`, and validates collection schemas
@@ -33,7 +33,7 @@ trusting a release, run the suite against one.
 TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest
 ```
 
-That is **560 passed, 3 skipped**, run on 2026-12-28 against Typesense 30.1.
+That is **565 passed, 3 skipped**, run on 2026-12-28 against Typesense 30.1.
 Do it again before a release: a fake cannot tell you that a real server has
 started rejecting something.
 

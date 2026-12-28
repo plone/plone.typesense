@@ -37,6 +37,15 @@ def build_filter_by(allowed_roles_and_users):
     return TypesenseFilterBuilder().equals(f"{EXACT_PREFIX}allowedRolesAndUsers", keys).build()
 
 
+def get_result_fields():
+    """Return the fields a browser may read: the metadata columns of the catalog.
+
+    Like a brain, a hit has no ``SearchableText``. The text of a PDF file can be megabytes long.
+    """
+    columns = api.portal.get_tool("portal_catalog").schema()
+    return ["id", "path", *sorted({*columns} - {"id", "path"})]
+
+
 def _generate_scoped_key(search_api_key, params):
     """Generate a scoped search key locally using HMAC.
 
@@ -65,6 +74,8 @@ def generate_scoped_search_key(search_api_key, collection_name, user=None):
 
     The scoped key embeds the user's allowedRolesAndUsers as a filter_by
     parameter, so the user can only see documents they have access to.
+    It also embeds the fields of the results; Typesense ignores what the
+    browser asks for instead.
 
     :param search_api_key: The search-only API key to scope
     :param collection_name: The collection name to restrict to
@@ -81,6 +92,9 @@ def generate_scoped_search_key(search_api_key, collection_name, user=None):
     params = {
         "filter_by": filter_by,
         "collection": collection_name,
+        "include_fields": ",".join(get_result_fields()),
+        # A highlighted full field would return the whole text again.
+        "highlight_full_fields": "none",
     }
 
     log.debug(f"Generating scoped key with filter: {filter_by}")

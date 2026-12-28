@@ -84,6 +84,11 @@ class TestGenerateScopedKey(unittest.TestCase):
 class TestGenerateScopedSearchKey(unittest.TestCase):
     """Test the full generate_scoped_search_key function (requires Plone mocking)."""
 
+    def setUp(self):
+        patcher = patch("plone.typesense.scoped_search.api.portal.get_tool")
+        self.addCleanup(patcher.stop)
+        patcher.start().return_value.schema.return_value = ["Title", "id", "review_state"]
+
     @patch("plone.typesense.scoped_search.get_allowed_roles_and_users")
     def test_generates_key_with_user_roles(self, mock_get_roles):
         from plone.typesense.scoped_search import generate_scoped_search_key
@@ -99,6 +104,15 @@ class TestGenerateScopedSearchKey(unittest.TestCase):
         decoded = base64.b64decode(key).decode("utf-8")
         self.assertIn("allowedRolesAndUsers", decoded)
         self.assertIn("my_collection", decoded)
+
+    @patch("plone.typesense.scoped_search.get_allowed_roles_and_users", return_value=["Anonymous"])
+    def test_the_results_have_the_metadata_columns_of_the_catalog(self, mock_get_roles):
+        from plone.typesense.scoped_search import generate_scoped_search_key
+
+        decoded = base64.b64decode(generate_scoped_search_key("search-key-12345", "content"))
+        params = json.loads(decoded[decoded.index(b"{") :])
+        self.assertEqual("id,path,Title,review_state", params["include_fields"])
+        self.assertEqual("none", params["highlight_full_fields"])
 
     @patch("plone.typesense.scoped_search.get_allowed_roles_and_users")
     def test_raises_without_search_key(self, mock_get_roles):

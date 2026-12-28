@@ -20,6 +20,7 @@ import json
 import unittest
 
 import transaction
+import typesense
 from plone import api
 from plone.app.testing import TEST_USER_ID
 from plone.app.testing import TEST_USER_NAME
@@ -34,6 +35,7 @@ from zope.component import getUtility
 from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import exact_key
+from plone.typesense.scoped_search import generate_scoped_search_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
 from plone.typesense.testing import real_typesense_available
 from plone.typesense.text import WORDS_PER_PART
@@ -373,6 +375,50 @@ class TestPermissionFiltering(RealTypesenseBase):
         )
 
 
+class TestScopedKey(RealTypesenseBase):
+    """A browser searches Typesense directly, with a key for the current user."""
+
+    def setUp(self):
+        super().setUp()
+        self.make("doc", "Aardvark", body="a superposition of states")
+        self.flush()
+        self.collection = self.connector.collection_base_name
+        keys = self.connector.get_client().keys
+        parent = keys.create({
+            "description": "plone.typesense test",
+            "actions": ["documents:search"],
+            "collections": ["*"],
+        })
+        self.addCleanup(lambda: keys[parent["id"]].delete())
+        self.browser = typesense.Client({
+            "nodes": [self.connector.get_client().config.nodes[0].url()],
+            "api_key": generate_scoped_search_key(parent["value"], self.collection),
+        })
+
+    def search(self, **params):
+        params = {"q": "superposition", "query_by": "SearchableText", **params}
+        (hit,) = self.browser.collections[self.collection].documents.search(params)["hits"]
+        return hit
+
+    def test_a_hit_has_the_metadata_columns_of_the_catalog(self):
+        document = self.search()["document"]
+        self.assertEqual("Aardvark", document["Title"])
+        self.assertEqual("/plone/doc", document["path"])
+        self.assertLessEqual({*document}, {"id", "path", *self.catalog.schema()})
+        self.assertNotIn("SearchableText", document)
+        self.assertNotIn("allowedRolesAndUsers", document)
+
+    def test_the_browser_cannot_ask_for_other_fields(self):
+        document = self.search(include_fields="SearchableText,allowedRolesAndUsers")["document"]
+        self.assertEqual(self.search()["document"], document)
+
+    def test_the_browser_gets_snippets_but_not_the_highlighted_text(self):
+        fields = {"highlight_fields": "SearchableText", "highlight_full_fields": "SearchableText"}
+        hit = self.search(**fields)
+        self.assertIn("<mark>superposition</mark>", json.dumps(hit["highlights"]))
+        self.assertNotIn('"value', json.dumps(hit))
+
+
 class TestWritePath(RealTypesenseBase):
     """Bulk import, partial update and delete, against the real API."""
 
@@ -462,6 +508,21 @@ class TestWritePath(RealTypesenseBase):
             self.flush()
         found = self.catalog(Title="word", sort_on="sortable_title")
         self.assertEqual([kept.getId()], [brain.getId for brain in found])
+
+
+class TestUnknownDocuments(RealTypesenseBase):
+    """Typesense can have a document that portal_catalog does not know."""
+
+    def test_it_is_loaded_without_its_text(self):
+        doc = self.make("doc", "Aardvark", body="a superposition of states")
+        self.flush()
+        documents = self.collection().documents
+        known = documents[api.content.get_uuid(doc)].retrieve()
+        documents.upsert({**known, "id": "unknown", "path": "/plone/unknown"})
+        brains = self.catalog.unrestrictedSearchResults(SearchableText="superposition")
+        (brain,) = [brain for brain in brains if brain.getPath() == "/plone/unknown"]
+        self.assertEqual("Aardvark", brain.Title)
+        self.assertNotIn("SearchableText", brain)
 
 
 class TestLongTexts(RealTypesenseBase):

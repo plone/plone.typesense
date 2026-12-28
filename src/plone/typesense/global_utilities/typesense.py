@@ -307,15 +307,14 @@ class TypesenseConnector:
     def update(self, objects) -> list:
         """Change only the given fields of the documents, a field with None is removed.
 
-        Returns the ids Typesense does not have, those need a full index.
+        Returns the ids that Typesense does not have or did not change, those need a full index.
         """
         failures = self._import(objects, "update")
-        missing = [uid for uid, result in failures if result.get("code") == 404]
-        self._log_rejected((uid, result) for uid, result in failures if uid not in missing)
-        return missing
+        self._log_rejected(failure for failure in failures if failure[1].get("code") != 404)
+        return [uid for uid, _result in failures]
 
     def index(self, objects, collection=None) -> list:
-        """Add the documents or replace them, and return the ids that were rejected."""
+        """Add the documents or replace them, and return the ids that were not stored."""
         failures = self._import(objects, "upsert", collection)
         self._log_rejected(failures)
         return [uid for uid, _result in failures]
@@ -335,12 +334,17 @@ class TypesenseConnector:
         documents = self.get_client().collections[collection].documents
         log.debug("Bulk %s of %d documents.", action, len(objects))
         results = []
-        for payload in self._split_requests(map(json.dumps, objects)):
+        for lines in self._split_requests(map(json.dumps, objects)):
             # The filters use the exact keys: a readable value of another type can be dropped.
             response = documents.import_(
-                payload, {"action": action, "dirty_values": "coerce_or_drop"}
+                "\n".join(lines), {"action": action, "dirty_values": "coerce_or_drop"}
             )
-            results += self._import_results(response)
+            answers = self._import_results(response)
+            if len(answers) != len(lines):
+                # The answers have no ids, so nobody knows which document has none.
+                error = f"{len(answers)} answers for {len(lines)} documents"
+                answers = [{"success": False, "error": error}] * len(lines)
+            results += answers
         return [
             (obj["id"], result)
             for obj, result in zip(objects, results)
@@ -353,12 +357,12 @@ class TypesenseConnector:
         lines, size = [], 0
         for line in documents:
             if lines and size + len(line) > MAX_REQUEST_SIZE:
-                yield "\n".join(lines)
+                yield lines
                 lines, size = [], 0
             lines.append(line)
             size += len(line)
         if lines:
-            yield "\n".join(lines)
+            yield lines
 
     @staticmethod
     def _import_results(results):

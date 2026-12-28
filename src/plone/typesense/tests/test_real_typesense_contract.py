@@ -716,6 +716,37 @@ class TestWritePath(RealTypesenseBase):
         found = self.catalog(Title="word", sort_on="sortable_title")
         self.assertEqual([kept.getId()], [brain.getId for brain in found])
 
+    def test_a_retraction_that_typesense_rejects_is_hidden(self):
+        workflow = api.portal.get_tool("portal_workflow")
+        workflow.setChainForPortalTypes(("Document",), ("simple_publication_workflow",))
+        page = self.make("page", "Aardvark")
+        api.content.transition(page, "publish")
+        self.flush()
+        uuid = api.content.get_uuid(page)
+        # Plone does not send this field, so Typesense refuses to replace a document.
+        ids = maintenance.typesense_uids(self.connector)
+        self.connector.update([{"id": id_, "required": "yes"} for id_ in ids])
+        dropped, required = {"name": "required", "drop": True}, {"name": "required", "type": "string"}
+        self.collection().update({"fields": [dropped, required]})
+        with self.assertLogs("plone.typesense", "ERROR"):
+            api.content.transition(page, "retract")
+            page.reindexObject()
+            self.flush()
+        stored = self.collection().documents[uuid]
+        self.assertEqual("published", stored.retrieve()["review_state"])
+        logout()
+        for query in ({}, {"sort_on": "getObjPositionInParent"}):
+            self.assertEqual([], self.titles(self.catalog(Title="aardvark", **query)))
+
+        login(self.portal, TEST_USER_NAME)
+        self.collection().update({"fields": [dropped]})
+        self.make("other", "Other")
+        self.flush()
+        self.assertEqual("private", stored.retrieve()["review_state"])
+        self.assertEqual(["Aardvark"], self.titles(self.catalog(Title="aardvark")))
+        logout()
+        self.assertEqual([], self.titles(self.catalog(Title="aardvark")))
+
 
 class TestUnknownDocuments(RealTypesenseBase):
     """Typesense can have a document that portal_catalog does not know."""

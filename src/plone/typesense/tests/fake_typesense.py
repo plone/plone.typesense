@@ -112,6 +112,8 @@ class FakeTypesenseServer:
         self.documents = {}  # collection name -> {id: doc}
         self.aliases = {}  # alias name -> collection name
         self.requests = []  # (method, path, parsed body, query params)
+        self.rejected = set()  # (import action, document id) that get an error
+        self.unanswered = set()  # document ids that are not stored and get no answer
         self._httpd = None
         self._thread = None
         self._connections = set()
@@ -182,6 +184,8 @@ class FakeTypesenseServer:
         self.documents.clear()
         self.aliases.clear()
         self.requests.clear()
+        self.rejected.clear()
+        self.unanswered.clear()
 
     def mirror(self, other):
         """Share collection state with ``other``, the way replicas do.
@@ -401,6 +405,11 @@ class FakeTypesenseServer:
                 results.append(json.dumps({"success": False, "error": str(exc)}))
                 continue
             doc_id = str(doc.get("id", len(store)))
+            if doc_id in self.unanswered:
+                continue
+            if (action, doc_id) in self.rejected:
+                results.append(json.dumps({"code": 400, "error": "Rejected.", "success": False}))
+                continue
             if action == "update":
                 if doc_id not in store:
                     error = f"Could not find a document with id: {doc_id}"

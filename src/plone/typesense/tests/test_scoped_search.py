@@ -10,7 +10,7 @@ from plone import api
 from plone.app.testing import TEST_USER_ID, TEST_USER_NAME, login, logout
 
 from plone.typesense.indexes import exact_key
-from plone.typesense.interfaces import IndexingActions, Unsupported
+from plone.typesense.interfaces import Unsupported
 from plone.typesense.queueprocessor import remember_unsent
 from plone.typesense.scoped_search import (
     KEY_LIFETIME,
@@ -136,9 +136,7 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
 
     def test_documents_with_old_permissions_are_hidden(self):
         catalog = api.portal.get_tool("portal_catalog")
-        actions = IndexingActions()
-        actions.remember_path("retracted", "/plone/retracted")
-        remember_unsent(catalog, actions)
+        remember_unsent(catalog, {"retracted": {"/plone/retracted"}})
         self.assertIn("id:!=[`retracted`]", self.get()[1]["filter_by"])
 
     def test_there_is_no_key_without_a_complete_setup(self):

@@ -8,14 +8,22 @@ from transaction import TransactionManager
 from ZODB.POSException import ConflictError
 
 from plone import api
-from plone.app.testing import SITE_OWNER_NAME, SITE_OWNER_PASSWORD, TEST_USER_ID, logout
+from plone.app.testing import (
+    SITE_OWNER_NAME,
+    SITE_OWNER_PASSWORD,
+    TEST_USER_ID,
+    TEST_USER_NAME,
+    login,
+    logout,
+)
 from plone.testing.zope import Browser
 from plone.typesense import maintenance
-from plone.typesense.interfaces import IndexingActions
+from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.queueprocessor import get_unsent, remember_unsent
 from plone.typesense.tests.test_replacement import ReplacementTestCase
 from plone.uuid.interfaces import IUUID
 from typesense.exceptions import TypesenseClientError
+from zope.component import getUtility
 
 
 class TransactionTestCase(ReplacementTestCase):
@@ -160,6 +168,203 @@ class TestOpenResults(TransactionTestCase):
         self.assertEqual([f"roll-{number}" for number in range(5)], published)
 
 
+    def test_an_outage_during_the_loop_does_not_keep_the_content_from_being_saved(self):
+        api.portal.set_registry_record("plone.typesense.typesense_controlpanel.bulk_size", 1)
+        results = self.catalog(Title="cheese", sort_on="id")
+        self.assertEqual("bagel", results[0].getId)
+        self.server.stop()
+        with self.assertLogs("plone.typesense", "ERROR"):
+            api.content.transition(self.page, "retract")
+            self.flush()
+        self.assertIn(IUUID(self.page), get_unsent(self.catalog))
+        self.server.start()
+
+
+class TestRejectedWrites(TransactionTestCase):
+    """Typesense answers, but does not store all of the documents."""
+
+    #: One query for Typesense alone, and one that portal_catalog sorts.
+    QUERIES = ({}, {"sort_on": "getObjPositionInParent"})
+
+    def reject(self, *objects, actions=("update", "upsert")):
+        self.server.rejected = {(action, IUUID(obj)) for action in actions for obj in objects}
+
+    def retract(self, obj):
+        with self.assertLogs("plone.typesense", "ERROR"):
+            api.content.transition(obj, "retract")
+            self.flush()
+
+    def assert_hidden(self, title):
+        for query in self.QUERIES:
+            with self.subTest(title, **query):
+                self.assertEqual([], self.ids(Title=title, **query))
+
+    def assert_waiting(self, *objects):
+        self.assertEqual({IUUID(obj) for obj in objects}, {*get_unsent(self.catalog)})
+
+    def test_a_rejected_retraction_is_hidden_until_it_succeeds(self):
+        self.reject(self.page)
+        self.retract(self.page)
+        self.assertEqual("published", self.document(self.page)["review_state"])
+        self.assert_waiting(self.page)
+        self.assert_hidden("bagel")
+        transaction.begin()
+        logout()
+        self.assertEqual([], self.ids(UID=IUUID(self.page)))
+        self.assert_hidden("bagel")
+
+        self.server.rejected.clear()
+        login(self.portal, TEST_USER_NAME)
+        self.create("roll", "Roll")
+        self.flush()
+        self.assert_waiting()
+        self.assertEqual("private", self.document(self.page)["review_state"])
+        self.assertEqual(["bagel"], self.ids(Title="bagel"))
+        logout()
+        self.assert_hidden("bagel")
+
+    def test_the_other_documents_of_a_request_are_available(self):
+        self.reject(self.page)
+        self.toast.title = "Croissant"
+        self.toast.reindexObject(idxs=["Title"])
+        self.retract(self.page)
+        self.assert_waiting(self.page)
+        for query in self.QUERIES:
+            self.assertEqual(["toast"], self.ids(Title="croissant", **query))
+
+    def test_a_complete_document_replaces_a_rejected_update(self):
+        self.reject(self.page, actions=["update"])
+        self.retract(self.page)
+        self.assert_waiting()
+        self.assertEqual("private", self.document(self.page)["review_state"])
+
+    def test_a_rejected_new_document(self):
+        with self.assertLogs("plone.typesense", "ERROR"):
+            pretzel = self.create("pretzel", "Pretzel")
+            self.reject(pretzel)
+            self.flush()
+        self.assert_waiting(pretzel)
+        self.assertEqual(["pretzel"], self.ids(id="pretzel"))
+        self.assert_hidden("pretzel")
+
+    def test_an_answer_that_misses_a_document_confirms_none_of_them(self):
+        self.server.unanswered = {IUUID(self.page)}
+        self.toast.title = "Croissant"
+        self.toast.reindexObject(idxs=["Title"])
+        self.retract(self.page)
+        self.assert_waiting(self.page, self.toast)
+        self.assert_hidden("bagel")
+        self.server.unanswered.clear()
+        self.create("roll", "Roll")
+        self.flush()
+        self.assert_waiting()
+        self.assertEqual("private", self.document(self.page)["review_state"])
+        self.assertEqual(["toast"], self.ids(Title="croissant"))
+
+    def test_a_search_that_discovers_the_failure(self):
+        for query in self.QUERIES:
+            with self.subTest(**query):
+                savepoint = transaction.savepoint()
+                self.reject(self.page)
+                with self.assertLogs("plone.typesense", "ERROR"):
+                    api.content.transition(self.page, "retract")
+                    self.assertEqual([], self.ids(Title="bagel", **query))
+                savepoint.rollback()
+                self.server.rejected.clear()
+                self.assertEqual(["bagel"], self.ids(Title="bagel", **query))
+
+    def test_a_later_change_of_one_field_does_not_hide_the_failure(self):
+        self.reject(self.page)
+        self.retract(self.page)
+        self.server.rejected.clear()
+        with mock.patch("plone.typesense.queueprocessor.MAX_REPEATED", 0):
+            self.page.title = "Croissant"
+            self.page.reindexObject(idxs=["Title"])
+            self.flush()
+        self.assert_waiting()
+        self.assertEqual("Croissant", self.document(self.page)["Title"])
+        self.assertEqual("private", self.document(self.page)["review_state"])
+
+    def test_a_document_that_always_fails_does_not_block_the_others(self):
+        first, second = sorted([self.page, self.toast], key=IUUID)
+        self.reject(first, second)
+        with self.assertLogs("plone.typesense", "ERROR"):
+            for obj in (first, second):
+                obj.reindexObject()
+            self.flush()
+        self.reject(first)
+        with mock.patch("plone.typesense.queueprocessor.MAX_REPEATED", 1):
+            for number in range(40):
+                self.create(f"roll-{number}", "Roll")
+                self.flush()
+                if len(get_unsent(self.catalog)) == 1:
+                    break
+        self.assert_waiting(first)
+
+    def test_a_rejected_document_of_an_aborted_transaction(self):
+        api.content.transition(self.toast, "publish")
+        self.assertEqual(["toast"], self.ids(Title="toast"))
+        self.reject(self.toast)
+        with self.assertLogs("plone.typesense", "ERROR") as logs:
+            transaction.abort()
+        self.assertIn("aborted transaction", logs.output[-1])
+        self.assertIn(IUUID(self.toast), logs.output[-1])
+
+
+class TestUnreadableContent(TransactionTestCase):
+    def fail_to_read(self, *failing):
+        original = self.processor.get_data
+        ids = {IUUID(obj) for obj in failing}
+
+        def get_data(uuid, attributes=None, obj=None):
+            if uuid in ids:
+                raise RuntimeError("Broken indexer")
+            return original(uuid, attributes, obj)
+
+        return mock.patch.object(self.processor, "get_data", get_data)
+
+    @property
+    def processor(self):
+        return getUtility(ITypesenseSearchIndexQueueProcessor, name="typesense")
+
+    def test_it_is_hidden_and_does_not_keep_others_from_being_saved(self):
+        with self.fail_to_read(self.page), self.assertLogs("plone.typesense", "ERROR"):
+            api.content.transition(self.page, "retract")
+            self.assertEqual([], self.ids(Title="bagel"))
+            self.flush()
+            self.create("pretzel", "Pretzel")
+            self.flush()
+        self.assertEqual({IUUID(self.page)}, {*get_unsent(self.catalog)})
+        self.assertEqual(["pretzel"], self.ids(Title="pretzel"))
+        logout()
+        self.assertEqual([], self.ids(Title="bagel"))
+
+        login(self.portal, TEST_USER_NAME)
+        self.create("roll", "Roll")
+        self.flush()
+        self.assertEqual({}, get_unsent(self.catalog))
+        self.assertEqual("private", self.document(self.page)["review_state"])
+
+    def test_an_earlier_document_of_the_transaction_does_not_count(self):
+        self.page.reindexObject()
+        self.catalog.getCounter()
+        with self.fail_to_read(self.page), self.assertLogs("plone.typesense", "ERROR"):
+            api.content.transition(self.page, "retract")
+            self.flush()
+        self.assertEqual({IUUID(self.page)}, {*get_unsent(self.catalog)})
+
+    def test_a_bug_during_a_search_does_not_lose_the_change(self):
+        with (
+            mock.patch.object(self.connector, "index", side_effect=RuntimeError("Bug")),
+            mock.patch.object(self.connector, "update", side_effect=RuntimeError("Bug")),
+            self.assertLogs("plone.typesense", "ERROR"),
+        ):
+            api.content.transition(self.page, "retract")
+            self.assertEqual([], self.ids(Title="bagel"))
+        self.flush()
+        self.assertEqual("private", self.document(self.page)["review_state"])
+
+
 class TestSynchronize(TransactionTestCase):
     def test_outdated_documents(self):
         for change in (
@@ -190,8 +395,7 @@ class TestSynchronize(TransactionTestCase):
         self.assertEqual({}, get_unsent(self.catalog))
 
     def test_the_rest_service_saves_that_documents_are_sent(self):
-        unsent = IndexingActions(all_paths={IUUID(self.page): {"/plone/bagel"}})
-        remember_unsent(self.catalog, unsent)
+        remember_unsent(self.catalog, {IUUID(self.page): {"/plone/bagel"}})
         self.flush()
         self.assertEqual([], self.ids(Title="bagel"))
         browser = Browser(self.layer["app"])

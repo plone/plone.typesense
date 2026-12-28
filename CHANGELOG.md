@@ -15,6 +15,10 @@
   transaction or savepoint leaves no traces in Typesense.
 - Changes are sent before the commit instead of during it, when ZODB can hold its lock. Changes
   that Typesense did not get are remembered and sent with one of the next changes.
+- Hide a document until Typesense has confirmed its current state. Before, a retracted item could
+  still be found after Typesense had rejected the change, had left it out of its answer, or after
+  an indexer had failed. An outage while a loop changes its own search results does not keep the
+  content from being saved any more.
 - Do without Typesense for ten seconds after it did not answer, instead of waiting for it in every
   search of a page.
 - A rebuild fills a new collection beside the old one, and replaces it only if nothing failed.

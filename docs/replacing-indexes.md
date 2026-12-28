@@ -112,6 +112,9 @@ and results with the same sort value can come in another order.
   show content nobody may see.
 - Content can be saved. `portal_catalog` remembers which documents Typesense did not get. Searches
   leave them out until they are sent, with one of the next changes or by `@@typesense-sync`.
+- The same happens to a single document that Typesense rejects, or whose values an indexer cannot
+  read. It stays hidden until Typesense confirms the complete document, or its removal. The log
+  has the reason.
 - The first request waits until the client gives up. After that Plone does without Typesense for
   ten seconds before it tries again.
 

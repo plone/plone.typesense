@@ -189,6 +189,8 @@ class TypesenseManager:
 
     def load_pages(self, query: dict, sort: str, starts: Iterable[int], size: int) -> list:
         """Return the responses with ``size`` hits from each of these positions on."""
+        # The filter has to hide what Typesense rejects now.
+        self._send_changes()
         params = {**self.get_highlight_params(), **query, "limit": size}
         params["include_fields"] = "id,path"
         filters = [params.get("filter_by"), self._get_unsent_filter()]
@@ -228,6 +230,7 @@ class TypesenseManager:
 
     def get_visible_filter(self) -> str:
         """Return the ``filter_by`` that only passes what the current user finds in Plone now."""
+        self._send_changes()
         criteria = self._visible_criteria({}, {})
         filters = [
             get_index(self.catalog, name).get_ts_filter(name, value)
@@ -317,6 +320,8 @@ class TypesenseManager:
 
     def _with_records(self, documents: Iterable[dict]) -> Iterator[tuple]:
         """Yield the up-to-date documents of portal_catalog, together with their record id."""
+        # Documents that Typesense rejects now are outdated as well.
+        self._send_changes()
         records = self.catalog._catalog.uids
         outdated = set(chain.from_iterable(get_unsent(self.catalog).values()))
         for document in documents:

@@ -226,16 +226,20 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 1)
         with (
             self.assertLogs("plone.typesense", "ERROR"),
-            mock.patch("typesense.sync.api_call.time.sleep") as sleep,
+            mock.patch("time.sleep"),
+            mock.patch("socket.create_connection", side_effect=ConnectionRefusedError) as connect,
         ):
-            for _attempt in range(3):
+            self.assertEqual([], self.ids(SearchableText="cheese"))
+            attempts = connect.call_count
+            self.assertGreater(attempts, 0)
+            for _search in range(2):
                 self.assertEqual([], self.ids(SearchableText="cheese"))
-            self.assertEqual(1, sleep.call_count)
+            self.assertEqual(attempts, connect.call_count)
             with mock.patch(f"{CONNECTOR}.PAUSE_AFTER_FAILURE", 0):
                 self.connector._unavailable = None
                 self.ids(SearchableText="cheese")
                 self.ids(SearchableText="cheese")
-            self.assertGreater(sleep.call_count, 2)
+            self.assertGreaterEqual(connect.call_count, 3 * attempts)
 
     def test_a_rejected_request_does_not_count_as_an_outage(self):
         with self.assertRaises(ObjectNotFound), self.connector.request() as client:

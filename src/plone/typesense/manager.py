@@ -10,6 +10,7 @@ from Products.CMFPlone.CatalogTool import CatalogTool
 from Products.ZCTextIndex.ParseTree import ParseError
 from Products.ZCTextIndex.ParseTree import QueryError
 from zope.component import getUtility
+from zope.interface.interfaces import ComponentLookupError
 from zope.component import queryUtility
 from zope.interface import implementer
 from ZTUtils.Lazy import LazyMap
@@ -73,7 +74,11 @@ class TypesenseManager:
 
     @property
     def enabled(self):
-        return bool(self.connector.enabled)
+        try:
+            return bool(self.connector.enabled)
+        except ComponentLookupError:
+            # The patches of portal_catalog stay when a test layer removes the registrations.
+            return False
 
     @property
     def active(self) -> bool:

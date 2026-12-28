@@ -11,10 +11,12 @@ import unittest
 from plone import api
 from plone.app.testing import TEST_USER_ID
 from plone.app.testing import setRoles
+from zope.component import getGlobalSiteManager
 from zope.component import getUtility
 from zope.component import queryMultiAdapter
 from zope.interface import alsoProvides
 
+from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.interfaces import IPloneTypesenseLayer
 from plone.typesense.interfaces import ITypesenseManager
 from plone.typesense.testing import PLONE_TYPESENSE_INTEGRATION_TESTING
@@ -103,6 +105,19 @@ class TestCatalogPatchesAreLoaded(RegistrationTestBase):
     def test_catalog_clear_is_patched(self):
         catalog = api.portal.get_tool("portal_catalog")
         self.assertTrue(hasattr(catalog, "_old_manage_catalogClear"))
+
+
+class TestWithoutConnector(RegistrationTestBase):
+    """The patches of portal_catalog stay when a test layer removes the registrations."""
+
+    def test_the_catalog_answers(self):
+        registry = getGlobalSiteManager()
+        connector = getUtility(ITypesenseConnector)
+        registry.unregisterUtility(connector, ITypesenseConnector)
+        self.addCleanup(registry.registerUtility, connector, ITypesenseConnector)
+        catalog = api.portal.get_tool("portal_catalog")
+        self.assertEqual(1, len(catalog(portal_type="Plone Site")))
+        self.assertEqual(1, len(catalog.unrestrictedSearchResults(portal_type="Plone Site")))
 
 
 class TestManagerUtility(RegistrationTestBase):

@@ -8,7 +8,35 @@ Typesense. This page explains how that works, what it brings and where its limit
 We recommend `SearchableText`, `Title` and `Description`. They are the largest indexes, and Plone
 updates them with every change of a text.
 
-@@NUMBERS@@
+Measured on a university site with 5,339 items, and on the same site with 53,219 items after its
+sections were copied. Times are medians in milliseconds, Typesense and Plone ran on one computer.
+
+| | 5,339 items: Plone | 3 indexes | 53,219 items: Plone | 3 indexes |
+|---|---:|---:|---:|---:|
+| Database, packed | 75 MB | 67 MB | 693 MB | 621 MB |
+| Change a text | 35 | 27 | 45 | 25 |
+| Written to the database by that | 359 KB | 20 KB | 550 KB | 26 KB |
+| Create a page | 50 | 39 | 62 | 43 |
+| Publish a page | 13 | 24 | 10 | 26 |
+| 4 editors create 60 pages at once | 8.8 s | 6.0 s | 11.0 s | 6.4 s |
+| Search page | 45 | 47 | 77 | 67 |
+| News listing | 73 | 78 | 107 | 92 |
+| Search for one word, index not in memory | 17 | 8 | 47 | 13 |
+| Search for one word, index in memory | 0.6 | 4.3 | 3.4 | 7.8 |
+
+- **Saving gets faster**, because Plone no longer rewrites its text indexes. The database grows much
+  more slowly between two packs.
+- **Searching gets faster on large sites**, and as long as Plone has not loaded its indexes into
+  memory. On small sites you will not notice a difference.
+- **Publishing gets slower** by 10 to 15 ms, because it waits until Typesense has stored
+  the change.
+- **Typesense needs** about 5 KB of memory for each item. Filling the collection takes about four
+  minutes for 53,219 items.
+
+You can replace more indexes, but that only saves space. With all indexes in Typesense the database
+of the large site shrinks to 543 MB, while every page takes 25 to 60 % longer, the sitemap and
+renaming a folder three times as long. Plone uses the small indexes for the navigation and for
+listings, and in memory they are faster than any request.
 
 ## How to do it
 
@@ -41,7 +69,8 @@ index would break the search page, collections and `@search`.
   all of its criteria. Without `sort_on`, the best matches come first.
 - **Both answer it together** if only ZCatalog can evaluate a part, for example the position in a
   folder. The stand-in asks Typesense for the matching records, and ZCatalog combines and sorts
-  them.
+  them. This is slower, because it loads the paths of all matching documents: about 0.8 seconds for
+  5,000 hits.
 - **`portal_catalog` answers the query** if it uses no replaced index.
 
 The results are the same as before, with two exceptions: the best matches are ranked by Typesense,
@@ -69,7 +98,7 @@ and results with the same sort value can come in another order.
   maintenance pages look for them afterwards. After an upgrade step or a rebuild from Python, run
   `@@typesense-sync`.
 - A range of texts, such as all titles from A to F, has no equivalent in Typesense. The stand-in
-  loads all values for it, which is slow. Better keep `sortable_title` in the catalog if you use
+  loads all values for it, which takes 7 seconds for 53,219 items. Better keep `sortable_title` in the catalog if you use
   such queries.
 - Sorting by more than three indexes is left to ZCatalog.
 - A scoped search key for the browser respects the permissions, but not the publication dates.

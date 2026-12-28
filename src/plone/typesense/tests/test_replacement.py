@@ -36,6 +36,7 @@ from plone.typesense.replacement import (
 )
 from plone.typesense.tests.test_end_to_end_indexing import TypesenseEndToEndBase
 from plone.typesense.utils import get_ts_only_indexes
+from typesense.exceptions import ObjectNotFound
 
 TEXTS = ("Title", "Description", "SearchableText")
 CONNECTOR = "plone.typesense.global_utilities.typesense"
@@ -235,6 +236,11 @@ class TestReplacedTextIndexes(ReplacementTestCase):
                 self.ids(SearchableText="cheese")
                 self.ids(SearchableText="cheese")
             self.assertGreater(sleep.call_count, 2)
+
+    def test_a_rejected_request_does_not_count_as_an_outage(self):
+        with self.assertRaises(ObjectNotFound), self.connector.request() as client:
+            client.collections["missing"].retrieve()
+        self.assertEqual(["bagel"], self.ids(Title="bagel"))
 
     def test_the_catalog_profile_of_an_addon_keeps_the_replacement(self):
         import_catalog_xml(self.catalog)

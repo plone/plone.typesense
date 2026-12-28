@@ -15,6 +15,7 @@ from plone.typesense.interfaces import IndexingActions
 from plone.typesense.queueprocessor import get_unsent, remember_unsent
 from plone.typesense.tests.test_replacement import ReplacementTestCase
 from plone.uuid.interfaces import IUUID
+from typesense.exceptions import TypesenseClientError
 
 
 class TransactionTestCase(ReplacementTestCase):
@@ -130,7 +131,7 @@ class TestChangesWithoutTheQueue(TransactionTestCase):
 
     def test_a_failed_rebuild_of_the_catalog_keeps_the_documents(self):
         with (
-            mock.patch.object(self.connector, "index", side_effect=RuntimeError),
+            mock.patch.object(self.connector, "index", side_effect=TypesenseClientError),
             self.assertLogs("plone.typesense", "ERROR"),
         ):
             self.catalog.manage_catalogRebuild()
@@ -175,7 +176,7 @@ class TestSynchronize(TransactionTestCase):
 
     def test_documents_that_could_not_be_sent(self):
         with (
-            mock.patch.object(self.connector, "index", side_effect=RuntimeError),
+            mock.patch.object(self.connector, "index", side_effect=TypesenseClientError),
             self.assertLogs("plone.typesense", "ERROR"),
         ):
             self.page.title = "Croissant"

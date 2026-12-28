@@ -1,87 +1,62 @@
-"""A Typesense backend failure during commit must not abort the transaction
-that is saving the user's content.
+"""A failure of Typesense during a commit must not keep the content from being saved.
 
-Regression test: creating/editing content while Typesense is unreachable used
-to raise ``httpx.ConnectError`` out of the indexing queue's ``commit_ts`` while
-the transaction was in ``tpc_finish``, which broke content operations entirely.
-The content lives in the ZODB regardless of the search backend, so indexing
-failures must be logged and swallowed, not propagated.
+An unreachable Typesense used to raise ``httpx.ConnectError`` out of the indexing queue while the
+transaction was finishing, which broke all content operations.  The content lives in the ZODB
+regardless of the search backend, so such failures are logged, and the documents are sent later.
 """
-from unittest.mock import MagicMock
+
+from unittest import mock
 
 import httpx
-import pytest
+import transaction
 from typesense import exceptions as typesense_exceptions
 
-from plone.typesense.interfaces import IndexingActions
-from plone.typesense.queueprocessor import IndexProcessor
+from plone.typesense.queueprocessor import get_unsent
+from plone.typesense.tests.test_transactions import TransactionTestCase
+from plone.uuid.interfaces import IUUID
 
 
-def _make_processor(side_effect=None):
-    """Build an IndexProcessor wired with a mocked, "enabled" connector."""
-    proc = IndexProcessor()
-    connector = MagicMock()
-    connector.enabled = True
-    if side_effect is not None:
-        connector.index.side_effect = side_effect
-    proc._ts_connector = connector
-    # A truthy client so commit_ts proceeds to flush the queue.
-    proc._ts_client = MagicMock()
-    proc._actions = IndexingActions(
-        index={"uuid1": {"id": "uuid1", "title": "Test Page"}},
-        reindex={},
-        unindex={},
-        uuid_path={"uuid1": "/Plone/test-page"},
-    )
-    return proc, connector
+class TestCommitResilience(TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        # Typesense is left alone for some seconds after a failure.
+        self.addCleanup(setattr, self.connector, "_unavailable", None)
 
+    def save(self, error=None):
+        """Change the page while Typesense raises this error, and return the documents sent."""
+        self.connector._unavailable = None
+        with mock.patch.object(self.connector, "index", side_effect=error) as index:
+            self.page.title = "Croissant"
+            self.page.reindexObject()
+            self.flush()
+        index.assert_called_once()
+        return index.call_args.args[0]
 
-class TestCommitResilience:
-    """commit_ts must survive an unreachable / failing Typesense backend."""
+    def test_a_failure_does_not_keep_the_content_from_being_saved(self):
+        for error in (
+            httpx.ConnectError("[Errno 111] Connection refused"),
+            httpx.ReadTimeout("timed out"),
+            typesense_exceptions.TypesenseClientError("boom"),
+        ):
+            with self.subTest(error), self.assertLogs("plone.typesense", "ERROR"):
+                self.save(error)
+                transaction.abort()
+                self.assertEqual("Croissant", self.page.title)
+                self.assertIn(IUUID(self.page), get_unsent(self.catalog))
 
-    def test_connection_refused_does_not_propagate(self):
-        """A refused connection (httpx.ConnectError) is swallowed."""
-        proc, connector = _make_processor(
-            side_effect=httpx.ConnectError("[Errno 111] Connection refused")
-        )
-        # Must not raise.
-        proc.commit_ts()
-        connector.index.assert_called_once()
+    def test_a_failure_leaves_nothing_in_the_queue(self):
+        with self.assertLogs("plone.typesense", "ERROR"):
+            self.save(httpx.ConnectError("[Errno 111] Connection refused"))
+        with mock.patch.object(self.connector, "index") as index:
+            self.flush()
+        index.assert_not_called()
 
-    def test_typesense_client_error_does_not_propagate(self):
-        """A Typesense client error (e.g. server error) is swallowed."""
-        proc, connector = _make_processor(
-            side_effect=typesense_exceptions.TypesenseClientError("boom")
-        )
-        proc.commit_ts()
-        connector.index.assert_called_once()
+    def test_without_a_failure(self):
+        self.assertIn(IUUID(self.page), [document["id"] for document in self.save()])
+        self.assertEqual({}, get_unsent(self.catalog))
 
-    def test_timeout_does_not_propagate(self):
-        """A request timeout is swallowed."""
-        proc, connector = _make_processor(side_effect=httpx.ReadTimeout("timed out"))
-        proc.commit_ts()
-        connector.index.assert_called_once()
-
-    def test_actions_cleaned_up_after_failure(self):
-        """The queue is cleared even when the backend call fails, so a
-        retried/aborted commit does not re-flush stale actions."""
-        proc, _ = _make_processor(
-            side_effect=httpx.ConnectError("[Errno 111] Connection refused")
-        )
-        proc.commit_ts()
-        assert proc._actions is None
-
-    def test_successful_commit_still_indexes(self):
-        """When the backend is healthy the index call is made normally."""
-        proc, connector = _make_processor()
-        proc.commit_ts()
-        connector.index.assert_called_once()
-        # The payload's id is rewritten to the uuid before sending.
-        sent = connector.index.call_args[0][0]
-        assert sent[0]["id"] == "uuid1"
-
-    def test_unexpected_error_still_propagates(self):
-        """Non-backend errors (genuine bugs) are not masked by the guard."""
-        proc, _ = _make_processor(side_effect=ValueError("programming error"))
-        with pytest.raises(ValueError):
-            proc.commit_ts()
+    def test_a_bug_is_not_hidden(self):
+        with self.assertRaises(ValueError):
+            self.save(ValueError("programming error"))
+        transaction.abort()
+        self.assertEqual("Bagel with cheese", self.page.title)

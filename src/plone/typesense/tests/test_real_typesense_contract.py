@@ -27,6 +27,7 @@ from plone.app.testing import login
 from plone.app.testing import logout
 from plone.app.testing import setRoles
 from plone.app.textfield.value import RichTextValue
+from typesense.exceptions import TypesenseClientError
 from unittest import mock
 from zope.component import getUtility
 
@@ -453,7 +454,7 @@ class TestWritePath(RealTypesenseBase):
         kept, changed = self.make("kept", "Same word"), self.make("changed", "Same word")
         self.flush()
         with (
-            mock.patch.object(self.connector, "index", side_effect=RuntimeError),
+            mock.patch.object(self.connector, "index", side_effect=TypesenseClientError),
             self.assertLogs("plone.typesense", "ERROR"),
         ):
             changed.reindexObject()

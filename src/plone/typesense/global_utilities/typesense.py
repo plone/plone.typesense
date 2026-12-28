@@ -40,13 +40,20 @@ class TypesenseUnavailable(TypesenseError):
         super().__init__("Typesense did not answer a moment ago")
 
 
-#: What the client raises if Typesense cannot be reached or is not ready.
+#: What the client raises if Typesense cannot be reached or is not ready.  OSError would be
+#: wrong here, all errors of the client inherit from it.
 NO_ANSWER = (
     httpx.TransportError,
-    OSError,
     typesense.exceptions.HTTPStatus0Error,
     typesense.exceptions.ServiceUnavailable,
     typesense.exceptions.Timeout,
+)
+
+#: All failures that Typesense is to blame for, any other exception is a bug in Plone.
+BACKEND_ERRORS = (
+    TypesenseError,
+    httpx.HTTPError,
+    typesense.exceptions.TypesenseClientError,
 )
 
 #: How long to do without Typesense after it did not answer, in seconds.

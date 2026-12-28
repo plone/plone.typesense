@@ -9,6 +9,7 @@ from plone.app.uuid.utils import uuidToObject
 from plone.indexer.interfaces import IIndexableObject
 from plone.typesense import log
 from plone.typesense.blob_extraction import get_searchable_blob_text
+from plone.typesense.global_utilities.typesense import BACKEND_ERRORS
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
@@ -17,7 +18,6 @@ from plone.typesense.transactions import TransactionChanges
 from plone.uuid.interfaces import IUUID
 from Products.CMFCore.indexing import processQueue
 from weakref import WeakSet
-from ZODB.POSException import ConflictError
 from zope.component import getUtility
 from zope.component import queryMultiAdapter
 from zope.interface import implementer
@@ -266,8 +266,8 @@ class IndexProcessor(threading.local):
     def send_changes(self):
         """Send everything that has changed in this transaction so far.
 
-        A failure must not keep the content from being saved.  portal_catalog remembers the
-        documents then, and they are sent with one of the next changes.
+        A failure of Typesense must not keep the content from being saved.  portal_catalog
+        remembers the documents then, and they are sent with one of the next changes.
         """
         changes = self.get_changes()
         if changes is None or not (changes.actions or changes.outdated) or not self.active:
@@ -282,9 +282,7 @@ class IndexProcessor(threading.local):
         self._read_again(repeated, actions)
         try:
             self._send(actions)
-        except ConflictError:
-            raise
-        except Exception:  # NOQA W0703
+        except BACKEND_ERRORS:
             log.exception("Typesense did not get the changes, they are sent later.")
             remember_unsent(self.catalog, actions)
         else:

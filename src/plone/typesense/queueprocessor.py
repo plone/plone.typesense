@@ -20,6 +20,7 @@ from plone.typesense.read_permissions import get_restricted_fields
 from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.read_permissions import is_viewable
 from plone.typesense.read_permissions import PRIVATE_FIELDS
+from plone.typesense.read_permissions import REMOVED_FIELDS
 from plone.typesense.read_permissions import without_restricted_fields
 from plone.typesense.sources import ItemSources
 from plone.typesense.text import separate_words
@@ -115,6 +116,14 @@ def remember_unsent(catalog, documents):
         # Writing the same value again would only cause conflicts with other transactions.
         if not known.issuperset(paths):
             unsent[uuid] = tuple(known.union(paths))
+
+
+def forget_documents():
+    """Remove from portal_catalog all it has remembered about the documents in Typesense."""
+    catalog = api.portal.get_tool("portal_catalog")
+    for name in (UNSENT, NOT_VIEWABLE, REMOVED_FIELDS):
+        if hasattr(aq_base(catalog), name):
+            delattr(catalog, name)
 
 
 def _get_metadata_text(index, source):

@@ -5,13 +5,25 @@ from unittest import mock
 
 import transaction
 from AccessControl import getSecurityManager
+from Acquisition import aq_base
 from plone import api
-from plone.app.testing import TEST_USER_ID, TEST_USER_NAME, login, logout, setRoles
+from plone.app.testing import (
+    TEST_USER_ID,
+    TEST_USER_NAME,
+    applyProfile,
+    login,
+    logout,
+    setRoles,
+)
 from plone.app.textfield.value import RichTextValue
 from plone.uuid.interfaces import IUUID
 
 from plone.typesense import maintenance
-from plone.typesense.queueprocessor import get_not_viewable, remember_viewable
+from plone.typesense.queueprocessor import (
+    get_not_viewable,
+    remember_unsent,
+    remember_viewable,
+)
 from plone.typesense.read_permissions import is_viewable
 from plone.typesense.replacement import replace_indexes
 from plone.typesense.services.private_fields import PrivateFields
@@ -19,6 +31,7 @@ from plone.typesense.tests.test_read_permissions import PersonBase
 from plone.typesense.tests.test_transactions import TransactionTestCase
 
 VIEW, ACCESS = "View", "Access contents information"
+QUEUE = "plone.typesense.queueprocessor"
 
 
 class TestIsViewable(TransactionTestCase):
@@ -121,6 +134,25 @@ class TestContentThatOnlySomeMayView(TransactionTestCase):
         api.group.remove_user(groupname="readers", username="jane")
         with api.env.adopt_user("jane"):
             self.assertEqual([], self.ids(Title="bagel"))
+
+    def test_the_text_of_a_file(self):
+        with mock.patch(f"{QUEUE}.get_searchable_blob_text", return_value="rosinenbrot"):
+            self.page.reindexObject()
+            self.flush()
+            self.assertEqual(["bagel"], self.ids(SearchableText="rosinenbrot"))
+            self.set_viewers("Manager")
+        self.assertEqual([], self.ids(SearchableText="rosinenbrot"))
+        self.assertNotIn("rosinenbrot", json.dumps(self.document(self.page)))
+
+    def test_an_uninstall_forgets_these_items(self):
+        self.set_viewers("Manager")
+        remember_unsent(self.catalog, {"retracted": {"/plone/retracted"}})
+        maintenance.reindex_site()
+        names = {name for name in vars(aq_base(self.catalog)) if name.startswith("_typesense_")}
+        self.assertEqual(3, len(names))
+        applyProfile(self.portal, "plone.typesense:uninstall")
+        self.assertFalse(names & {*vars(aq_base(self.catalog))})
+        transaction.abort()
 
     def test_snippets_do_not_show_the_text(self):
         prefix = "plone.typesense.typesense_controlpanel"

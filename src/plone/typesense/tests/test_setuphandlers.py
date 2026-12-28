@@ -68,6 +68,9 @@ class TestUninstall(unittest.TestCase):
         patcher = mock.patch.object(setuphandlers, "restore_indexes")
         self.restore_indexes = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(setuphandlers, "forget_documents")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_portal_catalog_gets_its_indexes_back_without_a_connection(self):
         with mock.patch.object(setuphandlers, "_get_connector", return_value=None):

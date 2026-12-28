@@ -5,6 +5,7 @@ from zope.interface import implementer
 
 from plone.typesense import log
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
+from plone.typesense.queueprocessor import forget_documents
 from plone.typesense.replacement import restore_indexes
 
 
@@ -71,6 +72,7 @@ def uninstall(context):
     @@typesense-convert recreates it.
     """
     restore_indexes()
+    forget_documents()
     connector = _get_connector()
     if connector is None:
         log.warning(

@@ -114,7 +114,12 @@ class QueryAssembler:
             raise Unsupported(f"the type of the index {name}")
         if any(key.startswith(f"{name}_") and key not in indexes for key in query):
             raise Unsupported(f"options of {name} as separate keys")
+        index.has_text = any(map(self._is_text, query))
         return index
+
+    def _is_text(self, name):
+        index = get_index(self.catalog, name)
+        return index is not None and not index.filter_query
 
     def get_supported_part(self, query):
         """Return the names of the indexes that Typesense can evaluate, a search for them and

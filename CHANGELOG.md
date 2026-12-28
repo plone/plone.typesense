@@ -32,6 +32,8 @@
   The button "clear and rebuild" works.
 - `@@typesense-search` only shows what the user may see. It takes nothing but indexes, sorting and
   batching from the browser. Before, everybody could find expired content with `show_inactive`.
+- A query with nothing but `not`, such as `{"Subject": {"not": "food"}}`, does not find items
+  without any value any more, as in `portal_catalog`. Together with a text it still does.
 - `replace_indexes` refuses the indexes that protect content, also in Python code.
 - With a key from `@@typesense-scoped-search-key` a browser only finds what its user finds in Plone.
   The key now respects publication dates, expires after 15 minutes, works for one collection only

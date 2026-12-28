@@ -200,6 +200,19 @@ class TestFilters(IndexTestCase):
             self.filter("Subject", {"query": "a", "not": "b"}),
         )
 
+    def test_nothing_but_not_only_finds_documents_with_a_value(self):
+        (unwanted,) = _keys("a")
+        for name in ("Subject", "portal_type"):
+            self.assertEqual(
+                f"exact_{name}:>={MIN_INT64} && exact_{name}:!=[{unwanted}]",
+                self.filter(name, {"not": "a"}),
+            )
+        day = DateTime("2026/12/01 UTC")
+        self.assertEqual(
+            f"expires:>={MIN_INT64} && expires:!=[{epoch(day)}]",
+            self.filter("expires", {"not": day}),
+        )
+
     def test_an_empty_list_matches_nothing(self):
         for name in ("portal_type", "Subject", "is_folderish", "modified", "path"):
             self.assertEqual(NOTHING, self.filter(name, []), name)

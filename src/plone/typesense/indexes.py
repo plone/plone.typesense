@@ -143,6 +143,9 @@ class BaseIndex:
     #: False for the full text indexes, which search instead of filter.
     filter_query = True
 
+    #: Whether the query also searches a text, see ``_get_negation``.
+    has_text = False
+
     #: Whether Typesense counts the values, for a list of all tags or portal types.
     has_facet = False
 
@@ -236,17 +239,30 @@ class BaseIndex:
             return self._range_filter(name, record)
         field = EXACT_PREFIX + name
         keys = [exact_key(item) for item in self._values(record)]
+        if excluded and not keys:
+            return self._get_negation(field, excluded)
         conditions = TypesenseFilterBuilder()
         if keys and record.operator == "and":
             for key in keys:
                 conditions.equals(field, key)
         elif keys:
             conditions.equals(field, keys)
-        elif not excluded:
+        else:
             return NOTHING
         if excluded:
             conditions.not_equals(field, excluded)
         return conditions.build()
+
+    def _get_negation(self, field, excluded):
+        """Return the filter for a query with nothing but "not".
+
+        Like an index of ZCatalog, it leaves out documents without any value. ZCatalog searches
+        texts first, and then only takes the excluded documents out of the result.
+        """
+        conditions = TypesenseFilterBuilder()
+        if not self.has_text:
+            conditions.greater_equal(field, MIN_INT64)
+        return conditions.not_equals(field, excluded).build()
 
     def _range_filter(self, name, record):
         values = self._values(record)
@@ -369,7 +385,9 @@ class TDateIndex(BaseIndex):
             conditions.raw(_range(name, record.get("range"), dates))
         elif dates:
             conditions.equals(name, dates)
-        elif not excluded:
+        elif excluded:
+            return self._get_negation(name, excluded)
+        else:
             return NOTHING
         if excluded:
             conditions.not_equals(name, excluded)

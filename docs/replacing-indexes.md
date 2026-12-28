@@ -126,9 +126,13 @@ and results with the same sort value can come in another order.
 - The position in a folder is not stored in any index. Plone reads it from the folder.
 - Typesense has no transactions. If a request searches after it has changed content, others can
   find that change for a moment, before the request is finished or after it has failed.
-- If others change content during a rebuild, only the old collection gets those changes. The
-  maintenance pages look for them afterwards. After an upgrade step or a rebuild from Python, run
-  `@@typesense-sync`.
+- If others change content during a rebuild, only the old collection gets those changes. The new
+  one starts without these items, so it never shows an older state of them. The maintenance pages
+  send them afterwards. After an upgrade step or a rebuild from Python, run `@@typesense-sync`.
+- If Typesense rejects a document during a rebuild, the old collection stays in use. Content that
+  an indexer cannot read is left out. The maintenance pages count such items, and the log names
+  them. `@typesense-sync` and `@typesense-rebuild` answer with the status `incomplete` and a
+  `failed_count` then.
 - A range of texts, such as all titles from A to F, has no equivalent in Typesense. The stand-in
   loads all values for it, which takes 7 seconds for 53,219 items. Better keep `sortable_title` in the catalog if you use
   such queries.

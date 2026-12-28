@@ -5,6 +5,7 @@ from plone.typesense.indexes import EXACT_PREFIX
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IMappingAdapter
 from plone.typesense.interfaces import IMappingProvider
+from plone.typesense.interfaces import VERSION
 from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.read_permissions import PRIVATE_FIELDS
 from plone.typesense.text import WORD_SEPARATORS
@@ -62,6 +63,7 @@ class MappingAdapter:
         fields[PRIVATE_FIELDS] = {
             "name": PRIVATE_FIELDS, "type": "string[]", "index": False, "optional": True
         }
+        fields[VERSION] = {"name": VERSION, "type": "int64", "index": False, "optional": True}
         for _name, provider in getAdapters((self.catalog,), IMappingProvider):
             for field in provider.get_fields():
                 fields.setdefault(field["name"], field)

@@ -444,4 +444,4 @@ class TestReindexAtScale(MaintenanceBase):
             (pair for pair in maintenance.catalog_documents()), connector=self.connector
         )
 
-        self.assertGreaterEqual(indexed, 4)
+        self.assertGreaterEqual(indexed.count, 4)

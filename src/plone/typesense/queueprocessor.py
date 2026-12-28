@@ -3,6 +3,7 @@
 from Acquisition import aq_base
 from BTrees.OOBTree import OOBTree
 from contextlib import contextmanager
+from DateTime import DateTime
 from plone import api
 from plone.app.uuid.utils import uuidToObject
 from plone.indexer.interfaces import IIndexableObject
@@ -16,6 +17,7 @@ from plone.typesense.indexer_code import get_source_names
 from plone.typesense.indexes import get_index
 from plone.typesense.interfaces import IndexingActions
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
+from plone.typesense.interfaces import VERSION
 from plone.typesense.read_permissions import get_restricted_fields
 from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.read_permissions import PRIVATE_FIELDS
@@ -59,6 +61,18 @@ MAX_QUEUED = 500
 def document_id(portal_type, uid, path):
     """Return the id of the Typesense document: comments have no UID, only a path."""
     return PORTAL_DOCUMENT_ID if portal_type == "Plone Site" else uid or path
+
+
+def get_version(catalog, path):
+    """Return when the content of a record was modified, in microseconds.
+
+    The dates of the other fields are full minutes, which hides a second edit in one minute.
+    """
+    record = catalog._catalog.uids.get(path)
+    if record is None:
+        return None
+    modified = catalog._catalog.getMetadataForRID(record).get("modified")
+    return modified.micros() if isinstance(modified, DateTime) else None
 
 
 def get_unsent(catalog):
@@ -179,6 +193,8 @@ class IndexProcessor(threading.local):
             data |= fields
         if has_public_text and (not attributes or "SearchableText" in attributes):
             self._enrich_with_blob_text(obj, data)
+        if data:
+            data[VERSION] = get_version(catalog, "/".join(original.getPhysicalPath()))
         if not attributes:
             data = {name: value for name, value in data.items() if value is not None}
             if private:
@@ -243,6 +259,11 @@ class IndexProcessor(threading.local):
             return transaction.get().data(self)
         except KeyError:
             return None
+
+    def get_changed_ids(self):
+        """Return the ids of all documents that the current transaction has changed."""
+        changes = self.get_changes()
+        return {*changes.sent, *changes.actions.all_paths} if changes else set()
 
     @property
     def actions(self):

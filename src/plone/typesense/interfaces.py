@@ -4,6 +4,11 @@ from dataclasses import field
 from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 from zope.interface import Interface
 
+
+#: The field with the exact time of the last change, see ``queueprocessor.get_version``.
+VERSION = "catalog_version"
+
+
 class Unsupported(Exception):
     """Typesense cannot express this part of a query, portal_catalog has to evaluate it."""
 

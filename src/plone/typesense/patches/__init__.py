@@ -114,13 +114,14 @@ def clearFindAndRebuild(self):
     processor = _get_processor(self)
     if processor is None:
         return self._old_clearFindAndRebuild()
-    with processor.paused():
-        result = self._old_clearFindAndRebuild()
-        processQueue()
-    try:
-        maintenance.reindex_site()
-    except Exception:  # NOQA W0703 - the documents of the old collection are still right
-        log.exception("Typesense keeps the old collection.")
+    with maintenance.latest_catalog() as before:
+        with processor.paused():
+            result = self._old_clearFindAndRebuild()
+            processQueue()
+        try:
+            maintenance.reindex_site(before=before)
+        except Exception:  # NOQA W0703 - the documents of the old collection are still right
+            log.exception("Typesense keeps the old collection.")
     return result
 
 

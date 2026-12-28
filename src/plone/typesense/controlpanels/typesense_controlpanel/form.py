@@ -69,7 +69,7 @@ class TypesenseControlpanel(RegistryEditForm):
                 "Typesense has ${indexed} of ${count} documents.",
                 mapping={"indexed": result["indexed"], "count": result["catalog_count"]},
             )
-            self._show(message, "info")
+            self._show(message, "warning" if result["failed"] else "info")
 
     def _show(self, message, kind):
         IStatusMessage(self.request).addStatusMessage(message, kind)

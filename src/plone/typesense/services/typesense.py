@@ -152,6 +152,7 @@ class _MaintenanceService(_TypesenseService):
         "missing": "missing_count",
         "outdated": "outdated_count",
         "orphans": "orphan_count",
+        "failed": "failed_count",
     }
 
     def run(self, connector):
@@ -184,7 +185,7 @@ class _MaintenanceService(_TypesenseService):
             }
         reply = {
             "@id": f"{self.context.absolute_url()}/{self.name}",
-            "status": "ok",
+            "status": "incomplete" if results.get("failed") else "ok",
         }
         for key, value in results.items():
             reply[self.RESULT_KEYS.get(key, key)] = value

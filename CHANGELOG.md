@@ -22,7 +22,10 @@
 - Do without Typesense for ten seconds after it did not answer, instead of waiting for it in every
   search of a page.
 - A rebuild fills a new collection beside the old one, and replaces it only if nothing failed.
-- `@@typesense-sync` also finds outdated documents.
+- `@@typesense-sync` also finds outdated documents, including a second edit within one minute and
+  changed publication dates. Items that it cannot repair stay hidden and are reported.
+- A rebuild does not bring back permissions that somebody has changed while it was running, and it
+  does not replace the old collection if Typesense rejects a document.
 - Changes that do not use the indexing queue reach Typesense, such as a reindex of single indexes
   in the ZMI.
 - Saving a changed collection name or schema rebuilds the collection. Before, it left an empty one.

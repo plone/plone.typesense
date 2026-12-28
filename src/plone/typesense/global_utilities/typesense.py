@@ -383,13 +383,14 @@ class TypesenseConnector:
             parsed.append(entry if isinstance(entry, dict) else {"success": False})
         return parsed
 
-    def delete(self, uids) -> None:
+    def delete(self, uids, collection=None) -> None:
         """Delete the documents with the given ids from the collection."""
         uids = [uid for uid in uids if uid]
-        documents = self.get_client().collections[self.collection_base_name].documents
+        collection = collection or self.collection_base_name
+        documents = self.get_client().collections[collection].documents
         for start in range(0, len(uids), MAX_IDS_IN_URL):
             batch = uids[start : start + MAX_IDS_IN_URL]
-            log.debug("Delete %s from collection '%s'.", batch, self.collection_base_name)
+            log.debug("Delete %s from collection '%s'.", batch, collection)
             documents.delete({"filter_by": TypesenseFilterBuilder().equals("id", batch).build()})
 
     def clear(self) -> None:

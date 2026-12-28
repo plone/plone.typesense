@@ -11,7 +11,7 @@ except ImportError:
 
 
 class TestHighlightParams(unittest.TestCase):
-    """Test the _get_highlight_params method of TypesenseManager."""
+    """Test the get_highlight_params method of TypesenseManager."""
 
     def _make_manager(self, highlight=True, start_tag="<mark>",
                       end_tag="</mark>", fields=None):
@@ -31,12 +31,12 @@ class TestHighlightParams(unittest.TestCase):
 
     def test_highlight_disabled(self):
         manager = self._make_manager(highlight=False)
-        params = manager._get_highlight_params()
+        params = manager.get_highlight_params()
         self.assertEqual("none", params["highlight_fields"])
 
     def test_highlight_enabled_defaults(self):
         manager = self._make_manager(highlight=True)
-        params = manager._get_highlight_params()
+        params = manager.get_highlight_params()
         self.assertEqual(params["highlight_start_tag"], "<mark>")
         self.assertEqual(params["highlight_end_tag"], "</mark>")
         self.assertEqual(
@@ -50,7 +50,7 @@ class TestHighlightParams(unittest.TestCase):
             start_tag="<strong>",
             end_tag="</strong>",
         )
-        params = manager._get_highlight_params()
+        params = manager.get_highlight_params()
         self.assertEqual(params["highlight_start_tag"], "<strong>")
         self.assertEqual(params["highlight_end_tag"], "</strong>")
 
@@ -59,7 +59,7 @@ class TestHighlightParams(unittest.TestCase):
             highlight=True,
             fields=["Title", "body"],
         )
-        params = manager._get_highlight_params()
+        params = manager.get_highlight_params()
         self.assertEqual(params["highlight_fields"], "Title,body")
 
     def test_highlight_single_field(self):
@@ -67,7 +67,7 @@ class TestHighlightParams(unittest.TestCase):
             highlight=True,
             fields=["SearchableText"],
         )
-        params = manager._get_highlight_params()
+        params = manager.get_highlight_params()
         self.assertEqual(params["highlight_fields"], "SearchableText")
 
 

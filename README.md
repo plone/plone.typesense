@@ -84,10 +84,9 @@ Usage
 | `@@typesense-reindex-collection`, `@@typesense-convert` | Build the collection again |
 | `@@typesense-scoped-search-key` | A key for a browser that searches Typesense directly |
 
-A search with a key from `@@typesense-scoped-search-key` only finds what the user may see. Its hits
-have the metadata columns of `portal_catalog`, as far as the collection has such a field. The full
-text is never part of them, and the browser cannot ask for other fields. For text snippets, set
-`highlight_fields` to `SearchableText`.
+With a key from `@@typesense-scoped-search-key` a browser only finds what its user may see, see
+[Searching Typesense from the browser](docs/browser-search.md). Typesense does not get fields that
+have their own read permission.
 
 Uninstalling the add-on, or switching Typesense off in the control panel, fills the indexes of the
 catalog again first.

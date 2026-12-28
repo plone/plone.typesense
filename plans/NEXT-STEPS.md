@@ -232,12 +232,9 @@ Real ideas, none of them blocking. Kept here so they are not lost.
 - **Collection rename / zero-downtime schema migration** using export/import
   plus alias switching — dual-write to old and new collections during the
   switch. (`_get_next_aliased_collection_name` is the start of this.)
-- **Field-level read permissions** — exclude fields with field-level
-  permissions from the main collection; serve them separately.
-- **Scoped search keys** — `scoped_search.py` is written and its view is
-  registered at `@@typesense-scoped-search-key`, and the `search_api_key`
-  control panel field exists. It has no integration test and has never been
-  used from a browser client.
+- **Fields with a read permission** — they are not indexed. A second collection
+  with its own key could serve them, without a reference to the main collection:
+  joins ignore the limits of a key.
 - **Synonyms** — `synonyms.py` is written and never called; needs a control
   panel field and a sync hook.
 - **Faceted search API** — fields are marked `facet: true`; no aggregation API

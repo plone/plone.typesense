@@ -24,8 +24,12 @@
 - Saving a changed collection name or schema rebuilds the collection. Before, it left an empty one.
   The button "clear and rebuild" works.
 - `@@typesense-search` only shows what the user may see.
-- The key from `@@typesense-scoped-search-key` limits the fields of the hits to the metadata columns
-  of `portal_catalog`. Before, every hit had its full text, 1 MB for a large PDF file.
+- With a key from `@@typesense-scoped-search-key` a browser only finds what its user finds in Plone.
+  The key now respects publication dates, expires after 15 minutes, works for one collection only
+  and must not be cached. Hits have the metadata columns of `portal_catalog`. Before, every hit had
+  its full text, 1 MB for a large PDF file.
+- Typesense does not get fields with a read permission any more, neither on their own nor in
+  `SearchableText`. A browser could guess them with filters.
 - Ask for all criteria of a query in one request, and count the values of an index in memory.
 - Find phrases in long files. Typesense forgets the positions of all words after the first 65,535,
   so `SearchableText` is sent in parts now. The upgrade step to version 4 includes this change.

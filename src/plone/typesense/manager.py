@@ -134,7 +134,7 @@ class TypesenseManager:
         """How many characters of highlighted snippet to keep per result."""
         return int(self._setting("highlight_threshold", 250))
 
-    def _get_highlight_params(self) -> dict:
+    def get_highlight_params(self) -> dict:
         if not self.highlight:
             return {"highlight_fields": "none", "highlight_full_fields": "none"}
         return {
@@ -184,13 +184,11 @@ class TypesenseManager:
 
     def load_pages(self, query: dict, sort: str, starts: Iterable[int], size: int) -> list:
         """Return the responses with ``size`` hits from each of these positions on."""
-        params = {**self._get_highlight_params(), **query, "limit": size}
+        params = {**self.get_highlight_params(), **query, "limit": size}
         params["include_fields"] = "id,path"
-        unsent = get_unsent(self.catalog)
-        if unsent:
-            # These documents may show what has been retracted in the meantime.
-            hidden = TypesenseFilterBuilder().not_equals("id", list(unsent)).build()
-            params["filter_by"] = " && ".join(filter(None, [params.get("filter_by"), hidden]))
+        filters = [params.get("filter_by"), self._get_unsent_filter()]
+        if any(filters):
+            params["filter_by"] = " && ".join(filter(None, filters))
         if sort:
             params["sort_by"] = sort
         searches = [{**params, "offset": start} for start in starts]
@@ -217,6 +215,21 @@ class TypesenseManager:
         result = TypesenseResult(self, query)
         self._load_before_changes(result)
         return LazyMap(BrainFactory(self), result, len(result), result.found)
+
+    def _get_unsent_filter(self) -> str:
+        """Hide documents that may show what has been retracted in the meantime."""
+        unsent = list(get_unsent(self.catalog))
+        return TypesenseFilterBuilder().not_equals("id", unsent).build() if unsent else ""
+
+    def get_visible_filter(self) -> str:
+        """Return the ``filter_by`` that only passes what the current user finds in Plone now."""
+        criteria = self._visible_criteria({}, {})
+        filters = [
+            get_index(self.catalog, name).get_ts_filter(name, value)
+            for name, value in criteria.items()
+        ]
+        filters.append(self._get_unsent_filter())
+        return " && ".join(f"({expression})" for expression in filters if expression)
 
     def _visible_criteria(self, query: dict, kw: dict) -> dict:
         """Return the criteria ``CatalogTool.searchResults`` adds for the current user.

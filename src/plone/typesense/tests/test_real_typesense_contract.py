@@ -21,6 +21,7 @@ import unittest
 
 import transaction
 import typesense
+from DateTime import DateTime
 from plone import api
 from plone.app.testing import TEST_USER_ID
 from plone.app.testing import TEST_USER_NAME
@@ -35,6 +36,8 @@ from zope.component import getUtility
 from plone.typesense import maintenance
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from plone.typesense.indexes import exact_key
+from plone.typesense.mapping import MappingAdapter
+from plone.typesense.scoped_search import _generate_scoped_key
 from plone.typesense.scoped_search import generate_scoped_search_key
 from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
 from plone.typesense.testing import real_typesense_available
@@ -376,47 +379,202 @@ class TestPermissionFiltering(RealTypesenseBase):
 
 
 class TestScopedKey(RealTypesenseBase):
-    """A browser searches Typesense directly, with a key for the current user."""
+    """A browser searches Typesense directly, with the key Plone gives to its user."""
 
     def setUp(self):
         super().setUp()
-        self.make("doc", "Aardvark", body="a superposition of states")
+        workflow = api.portal.get_tool("portal_workflow")
+        workflow.setChainForPortalTypes(("Document",), ("simple_publication_workflow",))
+        api.group.create(groupname="team")
+        for name in ("jane", "joe", "kim"):
+            api.user.create(username=name, email=f"{name}@example.com")
+        api.group.add_user(groupname="team", username="kim")
+
+        now = DateTime()
+        dates = {"future": (now + 1, None), "expired": (now - 2, now - 1)}
+        for name in ("public", "private", "for-jane", "for-team", *dates):
+            effective, expires = dates.get(name, (None, None))
+            page = self.make(name, "Aardvark", body=f"a superposition of states {name}")
+            if name in ("public", *dates):
+                api.content.transition(page, "publish")
+                page.setEffectiveDate(effective or now - 2)
+                page.setExpirationDate(expires)
+            page.reindexObject()
+        self.portal["for-jane"].manage_setLocalRoles("jane", ["Reader"])
+        self.portal["for-team"].manage_setLocalRoles("team", ["Reader"])
+        for name in ("for-jane", "for-team"):
+            self.portal[name].reindexObjectSecurity()
         self.flush()
-        self.collection = self.connector.collection_base_name
-        keys = self.connector.get_client().keys
-        parent = keys.create({
+
+        self.collection_name = self.connector.collection_base_name
+        self.admin = self.connector.get_client()
+        self.parent = self.admin.keys.create({
             "description": "plone.typesense test",
             "actions": ["documents:search"],
-            "collections": ["*"],
+            "collections": [".*"],
         })
-        self.addCleanup(lambda: keys[parent["id"]].delete())
-        self.browser = typesense.Client({
-            "nodes": [self.connector.get_client().config.nodes[0].url()],
-            "api_key": generate_scoped_search_key(parent["value"], self.collection),
+        self.addCleanup(lambda: self.admin.keys[self.parent["id"]].delete())
+        self.set_registry(search_api_key=self.parent["value"])
+
+    def tearDown(self):
+        login(self.portal, TEST_USER_NAME)
+        setRoles(self.portal, TEST_USER_ID, ["Manager"])
+        super().tearDown()
+
+    @staticmethod
+    def set_registry(**settings):
+        for name, value in settings.items():
+            api.portal.set_registry_record(f"plone.typesense.typesense_controlpanel.{name}", value)
+
+    def as_user(self, name):
+        logout() if name is None else login(self.portal, name)
+
+    def browser(self, key=None):
+        if key is None:
+            answer = self.portal.restrictedTraverse("@@typesense-scoped-search-key")()
+            key = json.loads(answer)["key"]
+        return typesense.Client({
+            "nodes": [self.admin.config.nodes[0].url()],
+            "api_key": key,
+            "connection_timeout_seconds": 5,
+            "num_retries": 0,
         })
 
-    def search(self, **params):
-        params = {"q": "superposition", "query_by": "SearchableText", **params}
-        (hit,) = self.browser.collections[self.collection].documents.search(params)["hits"]
-        return hit
+    def hits(self, browser=None, **params):
+        params = {"q": "*", "query_by": "Title,SearchableText", "per_page": 250, **params}
+        documents = (browser or self.browser()).collections[self.collection_name].documents
+        return documents.search(params)["hits"]
+
+    def paths(self, browser=None, **params):
+        return {hit["document"]["path"] for hit in self.hits(browser, **params)}
+
+    def test_every_user_finds_the_same_as_in_plone(self):
+        expected = {
+            None: {"public"},
+            "joe": {"public"},
+            "jane": {"public", "for-jane"},
+            "kim": {"public", "for-team"},
+            TEST_USER_NAME: {"public", "private", "for-jane", "for-team", "future", "expired"},
+        }
+        for name, pages in expected.items():
+            with self.subTest(name):
+                self.as_user(name)
+                everything = {brain.getPath() for brain in self.catalog.searchResults(path="/")}
+                self.assertEqual({f"/plone/{page}" for page in pages}, everything & self.pages())
+                self.assertEqual(everything, self.paths())
+                self.assertEqual(everything & self.pages(), self.paths(q="superposition"))
+
+    def pages(self):
+        return {f"/plone/{name}" for name in self.portal.objectIds("Dexterity Item")} | {
+            f"/plone/{name}" for name in self.portal.objectIds("Dexterity Container")
+        }
+
+    def test_a_withdrawn_page_disappears_for_keys_in_use(self):
+        self.as_user(None)
+        browser = self.browser()
+        self.assertIn("/plone/public", self.paths(browser))
+        self.as_user(TEST_USER_NAME)
+        api.content.transition(self.portal["public"], "retract")
+        self.flush()
+        self.assertNotIn("/plone/public", self.paths(browser))
+
+    def test_a_filter_cannot_find_more(self):
+        self.as_user("jane")
+        browser = self.browser()
+        secret = api.content.get_uuid(self.portal["private"])
+        allowed = self.paths(browser)
+        roles = f"exact_allowedRolesAndUsers:={exact_key('Manager')}"
+        for expression in (
+            f"id:={secret}",
+            roles,
+            f"id:={secret} || {roles}",
+            f"id:={secret}) || (id:={secret}",
+            f") || (id:={secret}",
+            "effectiveRange1:>0 || path_depth:>0",
+        ):
+            with self.subTest(expression):
+                try:
+                    self.assertLessEqual(self.paths(browser, filter_by=expression), allowed)
+                except typesense.exceptions.RequestMalformed:
+                    pass
+
+    def test_nobody_can_list_who_may_see_an_item(self):
+        self.as_user("jane")
+        browser = self.browser()
+        for field in ("allowedRolesAndUsers", "exact_allowedRolesAndUsers"):
+            for params in ({"facet_by": field}, {"group_by": field}):
+                with self.subTest(params), self.assertRaises(TypesenseClientError):
+                    self.hits(browser, **params)
+            with self.subTest(field), self.assertRaises(TypesenseClientError):
+                self.hits(browser, q="jane", query_by=field)
+
+    def test_the_key_is_only_for_searching_this_collection(self):
+        self.as_user("jane")
+        browser = self.browser()
+        documents = browser.collections[self.collection_name].documents
+        page = api.content.get_uuid(self.portal["public"])
+        for forbidden in (
+            documents[page].retrieve,
+            documents[page].delete,
+            documents.export,
+            lambda: documents.create({"id": "new"}),
+            browser.collections.retrieve,
+        ):
+            with self.assertRaises(typesense.exceptions.RequestUnauthorized):
+                forbidden()
+
+    def test_the_key_does_not_open_the_collection_of_another_site(self):
+        public = self.collection().documents[api.content.get_uuid(self.portal["public"])]
+        name = f"{self.collection_name}-other"
+        schema = MappingAdapter(self.catalog).get_schema(name)
+        self.admin.collections.create(schema)
+        self.addCleanup(lambda: self.admin.collections[name].delete())
+        document = {**public.retrieve(), "path": "/other/public"}
+        self.admin.collections[name].documents.create(document)
+        search = {"q": "*", "query_by": "Title", "per_page": 250}
+        browser = self.browser()
+        responses = [
+            browser.collections[name].documents.search(search),
+            *browser.multi_search.perform({"searches": [{**search, "collection": name}]}, {})[
+                "results"
+            ],
+        ]
+        for response in responses:
+            paths = {hit["document"]["path"] for hit in response["hits"]}
+            self.assertIn("/plone/public", paths)
+            self.assertNotIn("/other/public", paths)
+
+    def test_a_changed_or_expired_key_is_useless(self):
+        self.as_user("jane")
+        old = generate_scoped_search_key(self.parent["value"], self.collection_name, expires_at=1)
+        params = {"filter_by": "path_depth:>0"}
+        forged = _generate_scoped_key(self.parent["value"][:4] + "x" * 28, params)
+        for key in (old, forged):
+            with self.assertRaises(typesense.exceptions.RequestUnauthorized):
+                self.hits(self.browser(key))
 
     def test_a_hit_has_the_metadata_columns_of_the_catalog(self):
-        document = self.search()["document"]
-        self.assertEqual("Aardvark", document["Title"])
-        self.assertEqual("/plone/doc", document["path"])
+        (hit,) = self.hits(q="public")
+        document = hit["document"]
+        self.assertEqual(("Aardvark", "/plone/public"), (document["Title"], document["path"]))
         self.assertLessEqual({*document}, {"id", "path", *self.catalog.schema()})
         self.assertNotIn("SearchableText", document)
         self.assertNotIn("allowedRolesAndUsers", document)
+        (other,) = self.hits(q="public", include_fields="SearchableText,allowedRolesAndUsers")
+        self.assertEqual(document, other["document"])
 
-    def test_the_browser_cannot_ask_for_other_fields(self):
-        document = self.search(include_fields="SearchableText,allowedRolesAndUsers")["document"]
-        self.assertEqual(self.search()["document"], document)
-
-    def test_the_browser_gets_snippets_but_not_the_highlighted_text(self):
+    def test_the_control_panel_decides_about_snippets(self):
         fields = {"highlight_fields": "SearchableText", "highlight_full_fields": "SearchableText"}
-        hit = self.search(**fields)
-        self.assertIn("<mark>superposition</mark>", json.dumps(hit["highlights"]))
+        (hit,) = self.hits(q="public", **fields)
+        self.assertFalse(hit["highlights"])
+        self.set_registry(highlight=True)
+        (hit,) = self.hits(q="public", **fields)
+        self.assertIn("<mark>public</mark>", json.dumps(hit["highlights"]))
         self.assertNotIn('"value', json.dumps(hit))
+
+    def test_a_field_without_an_index_does_not_stall_the_search(self):
+        (hit,) = self.hits(q="public", highlight_fields="path")
+        self.assertEqual("/plone/public", hit["document"]["path"])
 
 
 class TestWritePath(RealTypesenseBase):

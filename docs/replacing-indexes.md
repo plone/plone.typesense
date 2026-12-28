@@ -130,7 +130,8 @@ and results with the same sort value can come in another order.
   loads all values for it, which takes 7 seconds for 53,219 items. Better keep `sortable_title` in the catalog if you use
   such queries.
 - Sorting by more than three indexes is left to ZCatalog.
-- A scoped search key for the browser respects the permissions, but not the publication dates.
+- Typesense does not get fields with a read permission, see [browser-search.md](browser-search.md).
+  An index with the name of such a field cannot move.
 
 ## Measuring it yourself
 

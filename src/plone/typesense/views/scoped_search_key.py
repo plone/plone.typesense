@@ -1,15 +1,16 @@
 """View to return a scoped search API key for the current user."""
 
 import json
+import time
 
 from Products.Five.browser import BrowserView
 from zope.component import getUtility
 from zope.interface import Interface, implementer
 
-from plone import api
 from plone.typesense import log
-from plone.typesense.global_utilities.typesense import ITypesenseConnector
-from plone.typesense.scoped_search import generate_scoped_search_key
+from plone.typesense.interfaces import ITypesenseManager
+from plone.typesense.scoped_search import KEY_LIFETIME, generate_scoped_search_key
+from plone.typesense.utils import get_settings
 
 
 class IScopedSearchKeyView(Interface):
@@ -20,49 +21,32 @@ class IScopedSearchKeyView(Interface):
 class ScopedSearchKeyView(BrowserView):
     """Return a scoped Typesense search key for the current user.
 
-    The scoped key embeds the user's allowedRolesAndUsers as a filter,
-    so the user can only search for documents they have permission to see.
+    The user can only find with it what a search in Plone finds.
 
-    Returns JSON: {"key": "<scoped_key>", "collection": "<name>"}
+    Returns JSON: {"key": "<scoped_key>", "collection": "<name>", "expires_at": <seconds>}
     """
 
     def __call__(self):
-        self.request.response.setHeader("Content-Type", "application/json")
+        response = self.request.response
+        response.setHeader("Content-Type", "application/json")
+        # A cache must not give the key of one user to another one.
+        response.setHeader("Cache-Control", "private, no-store")
 
-        try:
-            search_api_key = api.portal.get_registry_record(
-                "plone.typesense.typesense_controlpanel.search_api_key"
-            )
-        except api.exc.InvalidParameterError:
-            search_api_key = None
-
-        if not search_api_key:
-            self.request.response.setStatus(503)
+        manager = getUtility(ITypesenseManager)
+        search_api_key = getattr(get_settings(), "search_api_key", None)
+        if not manager.active or not search_api_key:
+            response.setStatus(503)
             return json.dumps(
                 {"error": "Scoped search keys are not configured. "
                  "Set a search-only API key in the Typesense control panel."}
             )
 
+        collection = manager.collection_name
+        expires_at = int(time.time()) + KEY_LIFETIME
         try:
-            collection_name = api.portal.get_registry_record(
-                "plone.typesense.typesense_controlpanel.collection"
-            )
-        except api.exc.InvalidParameterError:
-            self.request.response.setStatus(503)
-            return json.dumps(
-                {"error": "No Typesense collection configured."}
-            )
-
-        try:
-            scoped_key = generate_scoped_search_key(
-                search_api_key, collection_name
-            )
-        except Exception as e:
-            log.error(f"Failed to generate scoped search key: {e}")
-            self.request.response.setStatus(500)
+            key = generate_scoped_search_key(search_api_key, collection, expires_at=expires_at)
+        except Exception:  # NOQA W0703 - no key is better than one that finds too much
+            log.exception("Could not generate a scoped search key.")
+            response.setStatus(500)
             return json.dumps({"error": "Failed to generate scoped search key."})
-
-        return json.dumps({
-            "key": scoped_key,
-            "collection": collection_name,
-        })
+        return json.dumps({"key": key, "collection": collection, "expires_at": expires_at})

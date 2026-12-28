@@ -144,7 +144,7 @@ The behaviour above is verified. What is not:
 | `blob_extraction.py` | Called as a fallback where `portal_transforms` has no path |
 | `filters.py` | `TypesenseFilterBuilder`, used by every filter-producing index |
 | `synonyms.py` | Complete, still never called, no control panel field |
-| `scoped_search.py` | Complete; view registered; no integration test |
+| `scoped_search.py` | Complete; tested against a real server for several users |
 | `views/` | All four registered, `cmf.ManagePortal` + CSRF on the three writers |
 | `browser/search.py` | Registered as `@@typesense-search` |
 | `setuphandlers.py` | Creates the collection on install, drops it on uninstall |

@@ -1,40 +1,24 @@
-"""Scoped search API key generation for Typesense.
+"""Keys for browsers that search Typesense directly.
 
-Generates per-user scoped search keys that embed the user's
-allowedRolesAndUsers as a filter_by parameter. This allows
-client-side search without exposing the admin API key.
+Each user gets a key from Plone. It is signed, and contains the search parameters that Typesense
+applies to every search with this key, whatever the browser asks for.
 """
+
+from contextlib import nullcontext
+from zope.component import getUtility
 
 import base64
 import hashlib
 import hmac
 import json
+import time
 
 from plone import api
-from plone.typesense import log
-from plone.typesense.filters import TypesenseFilterBuilder
-from plone.typesense.indexes import exact_key
-from plone.typesense.indexes import EXACT_PREFIX
-from plone.typesense.indexes import NOTHING
+from plone.typesense.interfaces import ITypesenseManager
 
 
-def get_allowed_roles_and_users(user=None):
-    """Get the allowedRolesAndUsers index values for a user.
-
-    This mirrors what CatalogTool._listAllowedRolesAndUsers returns.
-    """
-    catalog = api.portal.get_tool("portal_catalog")
-    if user is None:
-        user = api.user.get_current()
-    return catalog._listAllowedRolesAndUsers(user)
-
-
-def build_filter_by(allowed_roles_and_users):
-    """Return the ``filter_by`` that only passes what one of the roles or users may view."""
-    keys = [exact_key(value) for value in allowed_roles_and_users]
-    if not keys:
-        return NOTHING
-    return TypesenseFilterBuilder().equals(f"{EXACT_PREFIX}allowedRolesAndUsers", keys).build()
+#: How long a key is valid, in seconds. A user who leaves a group keeps the access that long.
+KEY_LIFETIME = 15 * 60
 
 
 def get_result_fields():
@@ -44,6 +28,24 @@ def get_result_fields():
     """
     columns = api.portal.get_tool("portal_catalog").schema()
     return ["id", "path", *sorted({*columns} - {"id", "path"})]
+
+
+def get_search_params(collection_name, expires_at):
+    """Return the parameters for all searches of the current user.
+
+    The filter is the one of ``portal_catalog.searchResults``: roles, groups and publication dates.
+    """
+    manager = getUtility(ITypesenseManager)
+    return {
+        # Typesense 30 never answers if a browser wants to highlight a field without an index.
+        **manager.get_highlight_params(),
+        # A highlighted full field would return the whole text again.
+        "highlight_full_fields": "none",
+        "filter_by": manager.get_visible_filter(),
+        "include_fields": ",".join(get_result_fields()),
+        "collection": collection_name,
+        "expires_at": expires_at,
+    }
 
 
 def _generate_scoped_key(search_api_key, params):
@@ -69,33 +71,20 @@ def _generate_scoped_key(search_api_key, params):
     return base64.b64encode(raw_scoped_key.encode("utf-8")).decode("utf-8")
 
 
-def generate_scoped_search_key(search_api_key, collection_name, user=None):
+def generate_scoped_search_key(search_api_key, collection_name, user=None, expires_at=None):
     """Generate a scoped search API key for a user.
-
-    The scoped key embeds the user's allowedRolesAndUsers as a filter_by
-    parameter, so the user can only see documents they have access to.
-    It also embeds the fields of the results; Typesense ignores what the
-    browser asks for instead.
 
     :param search_api_key: The search-only API key to scope
     :param collection_name: The collection name to restrict to
     :param user: The user to scope for (defaults to current user)
+    :param expires_at: When the key expires, in seconds since the epoch
     :returns: scoped API key string
     :raises ValueError: if search_api_key is empty
     """
     if not search_api_key:
         raise ValueError("A search-only API key is required to generate scoped keys")
-
-    allowed = get_allowed_roles_and_users(user)
-    filter_by = build_filter_by(allowed)
-
-    params = {
-        "filter_by": filter_by,
-        "collection": collection_name,
-        "include_fields": ",".join(get_result_fields()),
-        # A highlighted full field would return the whole text again.
-        "highlight_full_fields": "none",
-    }
-
-    log.debug(f"Generating scoped key with filter: {filter_by}")
+    if expires_at is None:
+        expires_at = int(time.time()) + KEY_LIFETIME
+    with nullcontext() if user is None else api.env.adopt_user(user=user):
+        params = get_search_params(collection_name, expires_at)
     return _generate_scoped_key(search_api_key, params)

@@ -299,7 +299,10 @@ def _range(field, kind, values):
 
 
 class TKeywordIndex(BaseIndex):
-    has_facet = True
+    @property
+    def has_facet(self):
+        """A browser that searches Typesense must not list who else may see an item."""
+        return self.index.id != "allowedRolesAndUsers"
 
     def get_value(self, obj):
         attributes = self.index.getIndexSourceNames()

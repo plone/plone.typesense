@@ -18,7 +18,10 @@ class TestHighlightParams(unittest.TestCase):
         """Create a manager-like object with highlight properties."""
         from plone.typesense.manager import TypesenseManager
 
-        manager = TypesenseManager.__new__(TypesenseManager)
+        class Manager(TypesenseManager):
+            """Keeps the patched properties away from all other tests."""
+
+        manager = Manager.__new__(Manager)
 
         # Patch the properties that would normally read from the registry
         type(manager).highlight = PropertyMock(return_value=highlight)

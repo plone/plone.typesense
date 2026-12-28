@@ -6,7 +6,6 @@ from plone.typesense.catalogindex import replaced_indexes
 from plone.typesense.replacement import (
     PLONE_TEXT_INDEXES,
     STAYS_IN_THE_CATALOG,
-    MissingDocuments,
     is_replaceable,
     replace_indexes,
     restore_indexes,
@@ -25,14 +24,7 @@ class TypesenseIndexes(MaintenanceView):
 
     def _replace(self, names):
         names = [name for name in names if name not in STAYS_IN_THE_CATALOG]
-        try:
-            return {"replaced": replace_indexes(names)}
-        except MissingDocuments as error:
-            self.error = _(
-                "Typesense lacks ${count} documents. Rebuild the collection first.",
-                mapping={"count": error.count},
-            )
-            return None
+        return {"replaced": replace_indexes(names)}
 
     def indexes(self):
         catalog = api.portal.get_tool("portal_catalog")

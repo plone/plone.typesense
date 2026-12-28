@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from dataclasses import field
 from itertools import islice
 from plone import api
+from plone.typesense import _
 from plone.typesense import log
+from plone.typesense.errors import LocalizedError
 from plone.typesense.exposed_fields import check_private_fields
 from plone.typesense.global_utilities.typesense import decode_export
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
@@ -130,6 +132,18 @@ def release_memory():
         connection.cacheGC()
 
 
+class RejectedDocuments(LocalizedError, TypesenseError):
+    """Typesense did not store all documents of a rebuild."""
+
+    def __init__(self, count):
+        message = _(
+            "Typesense did not store ${count} documents, the old collection stays in use.",
+            mapping={"count": count},
+        )
+        TypesenseError.__init__(self, message)
+        self.messages = (message,)
+
+
 @dataclass
 class IndexedDocuments:
     """What has become of documents, those without success are given as their ids and paths."""
@@ -202,10 +216,7 @@ def reindex_site(connector=None, before=None):
     documents = index_documents(catalog_documents(), connector, collection)
     total = documents.count + len(documents.unreadable) + len(documents.rejected)
     if documents.rejected or (total and not documents.count):
-        count = len(documents.rejected) or total
-        raise TypesenseError(
-            f"Typesense did not store {count} documents, the old collection stays in use."
-        )
+        raise RejectedDocuments(len(documents.rejected) or total)
     changed = _changed_by_others(before, catalog_documents())
     connector.delete(changed, collection)
     connector.use_collection(collection)

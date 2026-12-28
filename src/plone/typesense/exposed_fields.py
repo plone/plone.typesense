@@ -16,6 +16,8 @@ from plone.supermodel.utils import mergedTaggedValueList
 from zope.component import getSiteManager
 from zope.interface import providedBy
 
+from plone.typesense import _
+from plone.typesense.errors import LocalizedError
 from plone.typesense.indexer_code import (
     find_indexer,
     get_allowed_fields,
@@ -25,22 +27,35 @@ from plone.typesense.indexer_code import (
 from plone.typesense.read_permissions import get_schemata_for_type, restricted_fields
 
 
-class ExposedPrivateFields(Exception):
+class ExposedPrivateFields(LocalizedError):
     """portal_catalog has private fields. The message tells developers how to change that."""
 
-    def __init__(self, problems):
-        self.problems = problems
-        lines = "\n".join(f"- {problem}" for problem in problems)
-        super().__init__(
+    messages = (
+        _(
             "portal_catalog must not have private fields. It does not check their read permission, "
-            "so everybody who finds an item could read or guess them:\n"
-            f"{lines}\n"
+            "so everybody who finds an item could read or guess them:"
+        ),
+        _(
             "Change catalog.xml, the schema or the indexer, and remove from existing sites what "
             "they have already. If the index, the column or the indexer belongs to other content, "
             "rename the field. If the result of an indexer gives nothing private away, mark it "
             "with plone.typesense.indexer_code.allow_private_fields. See 'Fields with a read "
             "permission' in docs/browser-search.md of plone.typesense."
-        )
+        ),
+    )
+
+    def __init__(self, problems):
+        """Each problem has a message id for the field and a list of them with advice."""
+        super().__init__()
+        self.problems = problems
+
+    def render(self, get_text):
+        introduction, conclusion = map(get_text, self.messages)
+        problems = [
+            f"- {get_text(field)}: {', '.join(map(get_text, advice))}"
+            for field, advice in self.problems
+        ]
+        return "\n".join([introduction, *problems, conclusion])
 
 
 def check_private_fields():
@@ -49,7 +64,13 @@ def check_private_fields():
     Call it in the tests of a package to check its content types and indexers.
     """
     problems = [
-        f"'{name}' of the content type '{portal_type}' ({permission}): {', '.join(advice)}"
+        (
+            _(
+                "'${name}' of the content type '${type}' (${permission})",
+                mapping={"name": name, "type": portal_type, "permission": permission},
+            ),
+            advice,
+        )
         for portal_type, name, permission, advice in _find_exposed_fields()
     ]
     if problems:
@@ -73,23 +94,28 @@ def _find_exposed_fields():
         for schema, name, permission in fields:
             advice = _get_advice(name, catalog._catalog, readers)
             if has_text_indexer and _is_searchable(schema, name):
-                advice.append("do not mark it as searchable")
+                advice.append(_("do not mark it as searchable"))
             if advice:
                 yield portal_type, name, permission, advice
 
 
 def _get_advice(name, catalog, readers):
     advice = [
-        f"remove the index '{index_name}'"
+        _("remove the index '${name}'", mapping={"name": index_name})
         for index_name, index in sorted(catalog.indexes.items())
         if name in {index_name, *get_source_names(index)}
     ]
     if name in catalog.schema:
-        advice.append(f"remove the metadata column '{name}'")
+        advice.append(_("remove the metadata column '${name}'", mapping={"name": name}))
     for source, reader, used_names in readers:
         if source != name and name in used_names:
             path = f"{reader.__module__}.{getattr(reader, '__qualname__', source)}"
-            advice.append(f"do not read it in {path} for '{source}'")
+            advice.append(
+                _(
+                    "do not read it in ${path} for '${name}'",
+                    mapping={"path": path, "name": source},
+                )
+            )
     return advice
 
 

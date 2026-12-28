@@ -6,8 +6,9 @@ from zope.component import getUtility
 
 from plone import api
 from plone.registry.interfaces import IRegistry
-from plone.typesense import log, maintenance
+from plone.typesense import _, log, maintenance
 from plone.typesense.catalogindex import TypesenseIndex, replaced_indexes
+from plone.typesense.errors import LocalizedError
 from plone.typesense.indexes import TGopipIndex, get_index
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.read_permissions import get_restricted_names
@@ -21,12 +22,28 @@ PLONE_TEXT_INDEXES = ("Title", "Description", "SearchableText")
 STAYS_IN_THE_CATALOG = ("UID", "path", "allowedRolesAndUsers", "effectiveRange")
 
 
-class MissingDocuments(ValueError):
+class IrreplaceableIndexes(LocalizedError, ValueError):
+    """Typesense cannot answer the queries of these indexes."""
+
+    def __init__(self, names):
+        super().__init__(names)
+        message = _(
+            "Typesense cannot replace these indexes: ${names}",
+            mapping={"names": ", ".join(names)},
+        )
+        self.messages = (message,)
+
+
+class MissingDocuments(LocalizedError, ValueError):
     """Typesense does not have all documents of portal_catalog."""
 
     def __init__(self, count):
-        super().__init__(f"Typesense lacks {count} documents, rebuild the collection first")
-        self.count = count
+        super().__init__(count)
+        message = _(
+            "Typesense lacks ${count} documents. Rebuild the collection first.",
+            mapping={"count": count},
+        )
+        self.messages = (message,)
 
 
 class _TextIndexSettings:
@@ -73,7 +90,7 @@ def replace_indexes(names, is_experiment=False):
         or (name in STAYS_IN_THE_CATALOG and not is_experiment)
     )
     if impossible:
-        raise ValueError(f"Typesense cannot replace these indexes: {', '.join(impossible)}")
+        raise IrreplaceableIndexes(impossible)
     missing = dict(maintenance.catalog_documents()).keys() - maintenance.typesense_uids()
     if missing:
         raise MissingDocuments(len(missing))

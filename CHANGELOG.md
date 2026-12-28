@@ -59,7 +59,8 @@
   so `SearchableText` is sent in parts now. The upgrade step to version 4 includes this change.
 - Split large import requests. The text of 100 PDF files in one request could take longer than the
   timeout.
-- Add a German translation.
+- Add a German translation. Errors about private fields, rejected or missing documents are
+  translated as well.
 - Indexing no longer shares its batch size with searching. The new
   `index_batch_size` control panel setting (default 100) decides how many
   documents go into one bulk import request; `bulk_size` now only decides how

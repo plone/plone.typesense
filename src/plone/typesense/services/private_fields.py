@@ -6,8 +6,10 @@ from plone.restapi.interfaces import IFieldSerializer
 from plone.restapi.services import Service
 from zExceptions import BadRequest, NotFound
 from zope.component import queryMultiAdapter
+from zope.i18n import translate
 
 from plone import api
+from plone.typesense import _
 from plone.typesense.read_permissions import PRIVATE_FIELDS, get_restricted_fields
 
 
@@ -22,7 +24,7 @@ class PrivateFields(Service):
         uids = self.request.form.get("UID") or []
         uids = [uids] if isinstance(uids, str) else uids
         if not uids:
-            raise BadRequest("The parameter UID is missing.")
+            raise BadRequest(translate(_("The parameter UID is missing."), context=self.request))
         catalog = api.portal.get_tool("portal_catalog")
         brains = {brain.UID: brain for brain in catalog.searchResults(UID=uids)}
         items = [self._get_item(uid, brains[uid]) for uid in dict.fromkeys(uids) if uid in brains]

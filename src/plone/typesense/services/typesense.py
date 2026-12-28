@@ -5,6 +5,7 @@ except ImportError:
 from plone.protect.interfaces import IDisableCSRFProtection
 from plone.typesense import log
 from plone.typesense import maintenance
+from plone.typesense.errors import get_error_text
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
 from zope.component import getUtility
 from zope.interface import alsoProvides
@@ -180,7 +181,7 @@ class _MaintenanceService(_TypesenseService):
             return {
                 "error": {
                     "type": "InternalServerError",
-                    "message": str(exc),
+                    "message": get_error_text(exc, self.request),
                 }
             }
         reply = {

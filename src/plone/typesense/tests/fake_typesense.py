@@ -38,6 +38,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
 
+    # Otherwise the body waits 40 ms for the client to acknowledge the headers.
+    disable_nagle_algorithm = True
+
     # Silence per-request logging to stderr during test runs.
     def log_message(self, format, *args):  # noqa: A002
         pass
@@ -123,7 +126,10 @@ class FakeTypesenseServer:
         # Come back on the same port after a stop(), so a test that takes a
         # node away and gives it back does not have to reconfigure the client.
         self._requested_port = self.port
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        # stop() waits for the next poll, and nearly every test stops a server.
+        self._thread = threading.Thread(
+            target=self._httpd.serve_forever, args=(0.01,), daemon=True
+        )
         self._thread.start()
         return self
 

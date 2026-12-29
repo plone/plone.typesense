@@ -2887,7 +2887,6 @@ dependencies = [
     { name = "plone-restapi" },
     { name = "setuptools" },
     { name = "typesense" },
-    { name = "z3c-jbot" },
 ]
 
 [package.optional-dependencies]
@@ -2921,7 +2920,6 @@ requires-dist = [
     { name = "setuptools" },
     { name = "typesense" },
     { name = "watchdog", marker = "extra == 'dev'" },
-    { name = "z3c-jbot" },
 ]
 provides-extras = ["test", "dev"]
 
@@ -4443,23 +4441,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/56/50/94772dad8332621994f2675ded47c4e0d90348c8057b4bd69f416df680d0/z3c_formwidget_query-3.0.tar.gz", hash = "sha256:4118820b44989f3c67297f59b49ecdda4cd9c44b2c541c4cccb16f161dad8693", size = 15193, upload-time = "2025-04-14T06:34:39.469Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/82/7d/c134a1d50a4c72f91c93ce863c512a4d5d651f72750235b0722a8e39fa5f/z3c_formwidget_query-3.0-py3-none-any.whl", hash = "sha256:8af0e79234e230d5f569375860bf4ef2a81f40311d1524199da35aba6ccebc2e", size = 15123, upload-time = "2025-04-14T06:34:37.768Z" },
-]
-
-[[package]]
-name = "z3c-jbot"
-version = "3.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "setuptools" },
-    { name = "zope-component" },
-    { name = "zope-configuration" },
-    { name = "zope-pagetemplate" },
-    { name = "zope-publisher" },
-    { name = "zope-security" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/61/aa/10b8c7750e6a77cdaff8d7e0eca8554d2802e61d7223df920f46488f6b6a/z3c_jbot-3.1.tar.gz", hash = "sha256:80f4f3ff01946f08ee986cae05b8c1b2b491983dfc1da0a1fad6b852fa7968ab", size = 20758, upload-time = "2025-07-29T08:16:24.77Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a1/0b/fb3fd7287af2a6a3d5c2bc827748cf04d96680208cc5f9088075a394fbd7/z3c_jbot-3.1-py3-none-any.whl", hash = "sha256:ddc90de6e6d65652101f45775ccb05774645d847489c8578bc0da8596bb5c969", size = 20334, upload-time = "2025-07-29T08:16:23.686Z" },
 ]
 
 [[package]]

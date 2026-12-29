@@ -69,5 +69,6 @@
   under an un-migrated site.
 - A full reindex streams the objects it walks and releases the ZODB object
   cache between batches, instead of collecting every document id first.
+- The pages for indexes, synchronization, conversion and reindexing link back to the control panel.
 - Drop the unused dependency on `z3c.jbot`.
 - Initial release.

@@ -7,6 +7,9 @@
 <body>
 
   <metal:custom_title fill-slot="content-title">
+    <a class="link-parent"
+       tal:attributes="href view/controlpanel_url"
+       i18n:translate="">Typesense Controlpanel</a>
     <h1 i18n:translate="">Typesense Synchronization</h1>
   </metal:custom_title>
 

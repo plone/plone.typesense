@@ -1,5 +1,6 @@
 """Changing the settings must not leave Plone without search results."""
 
+from lxml.html import fromstring
 from Products.statusmessages.interfaces import IStatusMessage
 
 from plone import api
@@ -117,3 +118,19 @@ class TestIndexesView(ControlPanelBase):
         self.request.form.update(names=["Title"], replace="1")
         self.assertIn("lacks 3 documents", self.post("typesense-indexes").error)
         self.assertEqual(set(), replaced_indexes(self.catalog))
+
+
+class TestBackLinks(ControlPanelBase):
+    def test_every_page_links_back_to_the_control_panel(self):
+        for name in (
+            "typesense-indexes",
+            "typesense-sync",
+            "typesense-convert",
+            "typesense-reindex-collection",
+        ):
+            with self.subTest(view=name):
+                page = fromstring(self.portal.restrictedTraverse(f"@@{name}")())
+                links = page.xpath("//a[contains(@class, 'link-parent')]/@href")
+                self.assertEqual(
+                    [f"{self.portal.absolute_url()}/@@typesense_controlpanel-controlpanel"], links
+                )

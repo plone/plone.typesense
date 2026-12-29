@@ -8,6 +8,7 @@ has to carry a CSRF token.
 from AccessControl import Unauthorized
 from Products.Five.browser import BrowserView
 
+from plone import api
 from plone.typesense import _
 from plone.typesense import log
 from plone.typesense.errors import get_error_text
@@ -32,6 +33,10 @@ class MaintenanceView(BrowserView):
         authenticator = self.context.restrictedTraverse("@@authenticator")
         if not authenticator.verify():
             raise Unauthorized("Invalid CSRF token")
+
+    @property
+    def controlpanel_url(self):
+        return f"{api.portal.get().absolute_url()}/@@typesense_controlpanel-controlpanel"
 
     @property
     def connector(self):

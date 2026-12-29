@@ -4,7 +4,7 @@
 .venv/bin/python -m pytest
 ```
 
-That is **632 passed, 72 skipped**. 70 of the skips are the tests that need a real
+That is **633 passed, 72 skipped**. 70 of the skips are the tests that need a real
 Typesense server, 2 need optional PDF and Word libraries; everything else runs against an in-process fake
 (`src/plone/typesense/tests/fake_typesense.py`) that speaks the Typesense wire
 protocol, evaluates `filter_by` and `sort_by`, and validates collection schemas

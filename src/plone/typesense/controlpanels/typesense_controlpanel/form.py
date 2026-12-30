@@ -2,6 +2,8 @@
 
 from Products.statusmessages.interfaces import IStatusMessage
 from z3c.form import button
+from zExceptions import InternalError
+from ZODB.POSException import ConflictError
 from zope.component import adapter, getUtility
 from zope.interface import Interface, implementer
 
@@ -21,7 +23,7 @@ from plone.z3cform import layout
 
 
 def _collection_settings():
-    names = ("enabled", "collection", "ts_schema")
+    names = ("enabled", "ts_schema")
     return {name: api.portal.get_registry_record(f"{REGISTRY_PREFIX}.{name}") for name in names}
 
 
@@ -38,7 +40,7 @@ def _follow_settings(before):
 
 class TypesenseControlpanel(RegistryEditForm):
     schema = ITypesenseControlpanel
-    schema_prefix = "plone.typesense.typesense_controlpanel"
+    schema_prefix = REGISTRY_PREFIX
     label = _("Typesense Controlpanel")
 
     @button.buttonAndHandler(_("Save"), name=None)
@@ -62,8 +64,8 @@ class TypesenseControlpanel(RegistryEditForm):
             result = rebuild()
             if result is None:
                 return
-        except Exception as error:  # NOQA W0703 - the settings can be corrected in this form
-            log.exception("Could not rebuild the collection")
+        except Exception as error:
+            log.error("Could not rebuild the Typesense collection")
             text = get_error_text(error, self.request)
             self._show(_("Typesense error: ${error}", mapping={"error": text}), "error")
         else:
@@ -83,8 +85,10 @@ class TypesenseControlpanel(RegistryEditForm):
     @button.buttonAndHandler(_("test connection"), name="test_connection")
     def handle_test_connection(self, action):
         try:
-            healthy = getUtility(ITypesenseConnector).get_client().operations.is_healthy()
-        except Exception as error:  # NOQA W0703
+            connector = getUtility(ITypesenseConnector)
+            connector.test_connection()
+            healthy = connector.get_client().operations.is_healthy()
+        except Exception as error:
             text = get_error_text(error, self.request)
             self._show(_("Typesense error: ${error}", mapping={"error": text}), "error")
         else:
@@ -118,7 +122,7 @@ class TypesenseControlpanelConfigletPanel(RegistryConfigletPanel):
     configlet_category_id = "Products"
     title = _("Typesense Controlpanel")
     group = ""
-    schema_prefix = "plone.typesense.typesense_controlpanel"
+    schema_prefix = REGISTRY_PREFIX
 
 
 @implementer(IDeserializeFromJson)
@@ -129,4 +133,9 @@ class SettingsDeserializer(ControlpanelDeserializeFromJson):
     def __call__(self, mask_validation_errors=True):
         before = _collection_settings()
         super().__call__(mask_validation_errors)
-        _follow_settings(before)
+        try:
+            _follow_settings(before)
+        except ConflictError:
+            raise
+        except Exception as error:
+            raise InternalError(get_error_text(error, self.request)) from None

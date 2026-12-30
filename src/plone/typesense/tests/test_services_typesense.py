@@ -55,12 +55,6 @@ class TestTypesenseInfoServiceIntegration(unittest.TestCase):
         api.portal.set_registry_record(
             "plone.typesense.typesense_controlpanel.enabled", True
         )
-        api.portal.set_registry_record(
-            "plone.typesense.typesense_controlpanel.api_key", "bad-key"
-        )
-        api.portal.set_registry_record(
-            "plone.typesense.typesense_controlpanel.host", "nonexistent-host"
-        )
 
         service = TypesenseInfo(self.portal, self.request)
 
@@ -88,7 +82,7 @@ class TestTypesenseInfoServiceIntegration(unittest.TestCase):
                 result = service.reply()
 
         self.assertEqual(result["connection"]["status"], "error")
-        self.assertIn("message", result["connection"])
+        self.assertNotIn('Connection refused', json.dumps(result))
 
     def test_info_endpoint_returns_collection_info(self):
         """Test that info endpoint returns collection details when connected."""
@@ -110,9 +104,7 @@ class TestTypesenseInfoServiceIntegration(unittest.TestCase):
             "default_sorting_field": "sortable_title",
         }
         mock_connector.get_client.return_value = mock_client
-        mock_connector._get_current_aliased_collection_name.return_value = (
-            "test-collection-1"
-        )
+        mock_connector.current_collection = 'test-collection-1'
 
         service = TypesenseInfo(self.portal, self.request)
         with mock.patch(

@@ -334,9 +334,7 @@ class TestSearchFailureFallsBackToTheCatalog(TypesenseSearchBase):
         )
 
         # Point the connector at a port nothing is listening on.
-        api.portal.set_registry_record(
-            "plone.typesense.typesense_controlpanel.port", "1"
-        )
+        self.configure(port=1)
 
         catalog = api.portal.get_tool("portal_catalog")
         results = catalog.searchResults(SearchableText="Aardvark")

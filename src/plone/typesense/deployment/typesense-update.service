@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the Typesense Docker Compose service
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/docker/typesense
+ExecStart=/bin/bash ./update.sh
+TimeoutStartSec=15min

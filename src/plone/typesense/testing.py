@@ -1,22 +1,61 @@
-# -*- coding: utf-8 -*-
-from plone.app.robotframework.testing import REMOTE_LIBRARY_BUNDLE_FIXTURE
-from plone.app.testing import applyProfile
-from plone.app.testing import FunctionalTesting
-from plone.app.testing import IntegrationTesting
-from plone.app.testing import PLONE_FIXTURE
-from plone.app.testing import PloneSandboxLayer
-from plone.testing import z2
-from zope.component import queryUtility
-
+import json
 import os
 import unittest
-import urllib.request
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-import plone.typesense
+import httpx
+
+from plone.app.robotframework.testing import REMOTE_LIBRARY_BUNDLE_FIXTURE
+from plone.app.testing import (
+    PLONE_FIXTURE,
+    FunctionalTesting,
+    IntegrationTesting,
+    PloneSandboxLayer,
+    applyProfile,
+)
+from plone.testing import z2
+
+
+class TestCredentials:
+    """A per-test private credential, independent of the worker running pytest."""
+
+    __test__ = False
+
+    def __init__(self, cleanup):
+        directory = TemporaryDirectory()
+        cleanup(directory.cleanup)
+        self.path = Path(directory.name) / "typesense.json"
+        environment = patch.dict(os.environ, CREDENTIALS_DIRECTORY=directory.name)
+        environment.start()
+        cleanup(environment.stop)
+
+    def configure(
+        self,
+        port,
+        *,
+        additional_nodes=None,
+        search_key=None,
+        alias="dev-site-content",
+        index_key="test-key",
+        alias_key="test-alias",
+        host="127.0.0.1",
+        protocol="http",
+    ):
+        entry = {"alias": alias, "index_key": index_key, "alias_key": alias_key}
+        if search_key:
+            entry["search_key"] = search_key
+        config = {
+            "endpoint": f"{protocol}://{host}:{port}",
+            "sites": {"/plone": entry},
+            "additional_nodes": additional_nodes or [],
+        }
+        self.path.touch(mode=0o600)
+        self.path.write_text(json.dumps(config))
 
 
 class PloneTypesenseLayer(PloneSandboxLayer):
-
     defaultBases = (PLONE_FIXTURE,)
 
     def setUpZope(self, app, configurationContext):
@@ -24,6 +63,7 @@ class PloneTypesenseLayer(PloneSandboxLayer):
         # The z3c.autoinclude feature is disabled in the Plone fixture base
         # layer.
         import plone.app.dexterity
+        import plone.typesense
 
         self.loadZCML(package=plone.app.dexterity)
         import plone.restapi
@@ -60,41 +100,28 @@ PLONE_TYPESENSE_ACCEPTANCE_TESTING = FunctionalTesting(
 )
 
 
-# ---------------------------------------------------------------------------
-# Testing against a real Typesense server
-#
-# The fake in tests/fake_typesense.py proves what Plone sends and enforces the
-# rules Typesense documents, but it cannot prove a real server accepts it.
-# This layer points the add-on at an actual instance.
-#
-#     ./start-typesense.sh
-#     TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest \
-#         src/plone/typesense/tests/test_real_typesense_search.py
-#
-# Without TYPESENSE_TEST_SERVER the tests using it skip, so the suite still
-# runs anywhere.
-# ---------------------------------------------------------------------------
+# See docs/testing.md for the disposable real-server fixture.
 
-REAL_TYPESENSE_HOST = os.environ.get("TYPESENSE_HOST", "localhost")
-REAL_TYPESENSE_PORT = os.environ.get("TYPESENSE_PORT", "8108")
-REAL_TYPESENSE_PROTOCOL = os.environ.get("TYPESENSE_PROTOCOL", "http")
-REAL_TYPESENSE_API_KEY = os.environ.get("TYPESENSE_API_KEY", "xyz")
-REAL_TYPESENSE_COLLECTION = os.environ.get(
-    "TYPESENSE_COLLECTION", "plone-typesense-test"
-)
+REAL_TYPESENSE_HOST = "127.0.0.1"
+REAL_TYPESENSE_PORT = os.environ.get("TYPESENSE_PORT", "")
+REAL_TYPESENSE_PROTOCOL = "http"
+REAL_TYPESENSE_API_KEY = os.environ.get("TYPESENSE_API_KEY")
+REAL_TYPESENSE_COLLECTION = os.environ.get("TYPESENSE_COLLECTION", "plone-test-content")
 
 
 def real_typesense_available():
     """Whether a real Typesense server is meant to be used, and answers."""
-    if not os.environ.get("TYPESENSE_TEST_SERVER"):
+    if (
+        os.environ.get("TYPESENSE_TEST_SERVER") != "1"
+        or not REAL_TYPESENSE_API_KEY
+        or not REAL_TYPESENSE_PORT.isdecimal()
+        or not 1024 <= int(REAL_TYPESENSE_PORT) <= 65535
+        or int(REAL_TYPESENSE_PORT) in (8108, 8119)
+    ):
         return False
-    url = (
-        f"{REAL_TYPESENSE_PROTOCOL}://{REAL_TYPESENSE_HOST}:"
-        f"{REAL_TYPESENSE_PORT}/health"
-    )
+    url = f"{REAL_TYPESENSE_PROTOCOL}://{REAL_TYPESENSE_HOST}:{REAL_TYPESENSE_PORT}/health"
     try:
-        with urllib.request.urlopen(url, timeout=2) as response:
-            return response.status == 200
+        return httpx.get(url, timeout=2, trust_env=False).status_code == 200
     except Exception:
         return False
 
@@ -103,45 +130,59 @@ def skip_without_real_typesense(test_case):
     """Skip decorator for tests that need a live server."""
     return unittest.skipUnless(
         real_typesense_available(),
-        "No real Typesense server. Run ./start-typesense.sh and set "
-        "TYPESENSE_TEST_SERVER=1.",
+        "No real Typesense server. Run ./start-typesense.sh and set TYPESENSE_TEST_SERVER=1.",
     )(test_case)
 
 
 class RealTypesenseLayer(PloneTypesenseLayer):
     """Point the add-on at a real Typesense server instead of a fake."""
 
-    @staticmethod
-    def _reset_client():
-        """Drop the connector's cached client so new settings take effect.
-
-        The client is cached per thread, and the profile's post_install builds
-        one before this layer has had a chance to write the host and port —
-        so without this every test would talk to localhost.
-        """
-        from plone.typesense.global_utilities.typesense import ITypesenseConnector
-
-        connector = queryUtility(ITypesenseConnector)
-        if connector is not None:
-            connector.data.client = None
-
     def testSetUp(self):
         super().testSetUp()
-        self._reset_client()
+        if not self.admin:
+            return
+        self._cleanup = []
+        self.credentials = TestCredentials(self._cleanup.append)
+        self.configure()
+
+    def configure(self, **options):
+        self.credentials.configure(
+            REAL_TYPESENSE_PORT,
+            host=REAL_TYPESENSE_HOST,
+            protocol=REAL_TYPESENSE_PROTOCOL,
+            index_key=self.keys["index_key"]["value"],
+            alias_key=self.keys["alias_key"]["value"],
+            alias=REAL_TYPESENSE_COLLECTION,
+            **options,
+        )
 
     def testTearDown(self):
-        self._reset_client()
+        if self.admin:
+            for cleanup in reversed(self._cleanup):
+                cleanup()
         super().testTearDown()
 
     def setUpPloneSite(self, portal):
+        self.admin = None
+        if not real_typesense_available():
+            return
         super().setUpPloneSite(portal)
         prefix = "plone.typesense.typesense_controlpanel"
         registry = portal.portal_registry
-        registry[f"{prefix}.host"] = REAL_TYPESENSE_HOST
-        registry[f"{prefix}.port"] = REAL_TYPESENSE_PORT
-        registry[f"{prefix}.protocol"] = REAL_TYPESENSE_PROTOCOL
-        registry[f"{prefix}.api_key"] = REAL_TYPESENSE_API_KEY
-        registry[f"{prefix}.collection"] = REAL_TYPESENSE_COLLECTION
+        import typesense
+        from plone.typesense.deployment.server import key_specs
+
+        self.admin = typesense.Client({
+            "nodes": [f"{REAL_TYPESENSE_PROTOCOL}://{REAL_TYPESENSE_HOST}:{REAL_TYPESENSE_PORT}"],
+            "api_key": REAL_TYPESENSE_API_KEY,
+        })
+        self.keys = {}
+        for field, actions, scope in key_specs(REAL_TYPESENSE_COLLECTION, False):
+            self.keys[field] = self.admin.keys.create({
+                "description": f"plone.typesense test {field}",
+                "actions": actions,
+                "collections": [scope],
+            })
         registry[f"{prefix}.enabled"] = True
         registry[f"{prefix}.ts_only_indexes"] = [
             "Title",
@@ -152,7 +193,12 @@ class RealTypesenseLayer(PloneTypesenseLayer):
         # results: a fallback would make these tests pass for the wrong
         # reason.
         registry[f"{prefix}.raise_search_exception"] = True
-        self._reset_client()
+
+    def tearDownPloneSite(self, portal):
+        if self.admin:
+            for key in self.keys.values():
+                self.admin.keys[key["id"]].delete()
+        super().tearDownPloneSite(portal)
 
 
 PLONE_TYPESENSE_REAL_FIXTURE = RealTypesenseLayer()

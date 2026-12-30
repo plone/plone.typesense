@@ -39,5 +39,7 @@ venv/
 # excludes
 .claude/settings.local.json
 /typesense-data/*
+.env
+typesense.json
 **/worktrees/*
 **/instance*/inituser

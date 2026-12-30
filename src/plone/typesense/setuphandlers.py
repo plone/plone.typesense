@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 from Products.CMFPlone.interfaces import INonInstallable
 from zope.component import queryUtility
 from zope.interface import implementer
@@ -10,116 +9,52 @@ from plone.typesense.replacement import restore_indexes
 
 
 @implementer(INonInstallable)
-class HiddenProfiles(object):
+class HiddenProfiles:
     def getNonInstallableProfiles(self):
-        """Hide uninstall profile from site-creation and quickinstaller."""
-        return [
-            "plone.typesense:uninstall",
-        ]
+        return ["plone.typesense:uninstall"]
 
     def getNonInstallableProducts(self):
-        """Hide the upgrades package from site-creation and quickinstaller."""
         return ["plone.typesense.upgrades"]
 
 
 def _get_connector():
-    """The Typesense connector utility, or None if it is not registered."""
     return queryUtility(ITypesenseConnector)
 
 
-def post_install(context):
-    """Create the Typesense collection so the site can index straight away.
-
-    Neither a missing server nor a schema Typesense refuses may break
-    installing the add-on: the collection is created lazily on the first write
-    too, and the control panel is where the connection gets fixed.
-    """
+def _connected(*, uninstalling=False):
     connector = _get_connector()
     if connector is None:
-        log.warning(
-            "Typesense connector utility not found; skipping collection setup."
-        )
-        return
-    if not connector.enabled:
-        log.info(
-            "Typesense integration is not enabled; skipping collection setup."
-        )
-        return
-    try:
-        connector.test_connection()
-    except Exception as exc:  # noQA - installation must still succeed
-        log.warning(
-            "Could not connect to Typesense during installation (%s). Check "
-            "the settings in the Typesense control panel.",
-            exc,
-        )
-        return
-    try:
-        connector.init_collection()
-    except Exception as exc:  # noQA - installation must still succeed
-        log.warning(
-            "Could not initialize the Typesense collection (%s).", exc
-        )
+        log.warning("Typesense connector utility not found.")
+    elif not uninstalling and not connector.enabled:
+        log.info("Typesense integration is not enabled.")
+    else:
+        try:
+            connector.test_connection()
+        except Exception:
+            log.warning("Could not connect to Typesense. Check the server credentials.")
+        else:
+            return connector
+    return None
+
+
+def post_install(context):
+    """The first write retries initialization if the server is not ready yet."""
+    connector = _connected()
+    if connector is not None:
+        try:
+            connector.init_collection()
+        except Exception:
+            log.warning("Could not initialize the Typesense collection.")
 
 
 def uninstall(context):
-    """Drop the Typesense collection this site owns.
-
-    Uninstalling through the uninstall profile is a deliberate act, and an
-    abandoned collection would go on consuming memory in a server that no
-    longer has anything writing to it.  Nothing is lost that cannot be
-    rebuilt: the collection is derived entirely from the ZODB catalog, and
-    @@typesense-convert recreates it.
-    """
+    """Restore the catalog even if the configured collection cannot be removed."""
     restore_indexes()
     forget_documents()
-    connector = _get_connector()
-    if connector is None:
-        log.warning(
-            "Typesense connector utility not found; skipping collection removal."
-        )
-        return
-    if not connector.enabled:
-        log.info(
-            "Typesense integration is not enabled; skipping collection removal."
-        )
-        return
-    try:
-        connector.test_connection()
-    except Exception as exc:  # noQA - uninstalling must still succeed
-        log.warning(
-            "Could not connect to Typesense during uninstall (%s). The "
-            "collection was left in place; remove it in Typesense if you no "
-            "longer need it.",
-            exc,
-        )
-        return
-
-    client = connector.get_client()
-    name = connector.collection_base_name
-    if not name:
-        log.info("No Typesense collection configured; nothing to remove.")
-        return
-
-    # The collection is normally reached through an alias, so resolve it
-    # first: deleting the alias name alone would leave the real collection.
-    target = name
-    alias = None
-    try:
-        alias = client.aliases[name]
-        target = alias.retrieve().get("collection_name") or name
-    except Exception:  # noQA - no alias is a perfectly normal setup
-        alias = None
-
-    try:
-        client.collections[target].delete()
-        log.info("Deleted Typesense collection '%s'.", target)
-    except Exception as exc:  # noQA
-        log.warning("Could not delete Typesense collection '%s': %s", target, exc)
-        return
-
-    if alias is not None:
+    # The uninstall profile has already removed the enabled record.
+    connector = _connected(uninstalling=True)
+    if connector is not None:
         try:
-            alias.delete()
-        except Exception as exc:  # noQA
-            log.warning("Could not delete Typesense alias '%s': %s", name, exc)
+            connector.remove_collection()
+        except Exception:
+            log.warning("Could not remove the Typesense collection. Check the server.")

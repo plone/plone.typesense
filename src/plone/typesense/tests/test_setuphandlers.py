@@ -1,195 +1,86 @@
-"""Tests for setuphandlers (install/uninstall hooks)."""
+"""Profile hooks never guess which collection to create or remove."""
+
 import unittest
-from unittest import mock
+from unittest.mock import patch
 
-
+from plone import api
 from plone.typesense import setuphandlers
+from plone.typesense.global_utilities.typesense import TypesenseError
+from plone.typesense.tests.test_end_to_end_indexing import PREFIX, TypesenseEndToEndBase
 
 
-class TestPostInstall(unittest.TestCase):
-    """Test the post_install handler."""
+class TestProfileHooks(TypesenseEndToEndBase):
+    def test_install_is_repeatable_and_uninstall_removes_only_the_current_target(self):
+        setuphandlers.post_install(None)
+        setuphandlers.post_install(None)
+        self.assertEqual(self.server.aliases, {"dev-site-content": "dev-site-content-1"})
+        self.server.collections["other"] = {"name": "other"}
+        setuphandlers.uninstall(None)
+        self.assertFalse(self.server.aliases)
+        self.assertEqual(list(self.server.collections), ["other"])
 
-    def test_no_connector_logs_warning(self):
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=None):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.post_install(None)
-                mock_log.warning.assert_called_once()
-                self.assertIn("not found", mock_log.warning.call_args[0][0])
+    def test_missing_mapping_skips_both_hooks(self):
+        self.credentials.path.unlink()
+        setuphandlers.post_install(None)
+        setuphandlers.uninstall(None)
+        self.assertFalse(self.server.requests)
 
-    def test_not_enabled_skips(self):
-        connector = mock.Mock()
-        connector.enabled = False
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.post_install(None)
-                mock_log.info.assert_called_once()
-                self.assertIn("not enabled", mock_log.info.call_args[0][0])
-        connector.init_collection.assert_not_called()
+    def test_disabled_site_skips_initialization(self):
+        api.portal.set_registry_record(f"{PREFIX}.enabled", False)
+        setuphandlers.post_install(None)
+        self.assertFalse(self.server.requests)
 
-    def test_connection_failure_logs_warning(self):
-        connector = mock.Mock()
-        connector.enabled = True
-        connector.test_connection.side_effect = Exception("connection refused")
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.post_install(None)
-                mock_log.warning.assert_called_once()
-                self.assertIn("Could not connect", mock_log.warning.call_args[0][0])
-        connector.init_collection.assert_not_called()
+    def test_uninstall_does_not_fall_back_to_a_bare_collection(self):
+        self.server.collections["dev-site-content"] = {"name": "dev-site-content"}
+        setuphandlers.uninstall(None)
+        self.assertIn("dev-site-content", self.server.collections)
 
-    def test_successful_install_initializes_collection(self):
-        connector = mock.Mock()
-        connector.enabled = True
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log"):
-                setuphandlers.post_install(None)
-        connector.test_connection.assert_called_once()
-        connector.init_collection.assert_called_once()
+    def test_numbered_alias_cannot_redirect_a_delete(self):
+        self.server.collections["other"] = {"name": "other"}
+        self.server.aliases["dev-site-content-1"] = "other"
+        with self.assertRaises(TypesenseError):
+            self.connector.clear()
+        self.assertIn("other", self.server.collections)
 
-    def test_init_collection_failure_logs_warning(self):
-        connector = mock.Mock()
-        connector.enabled = True
-        connector.init_collection.side_effect = Exception("schema error")
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.post_install(None)
-                warning_calls = mock_log.warning.call_args_list
-                self.assertTrue(len(warning_calls) >= 1)
-                self.assertIn(
-                    "Could not initialize",
-                    warning_calls[0][0][0],
-                )
+    def test_site_schema_cannot_link_another_collection_or_remote_model(self):
+        for option in ({"reference": "other.id"}, {"embed": {"from": ["Title"]}}):
+            schema = {"fields": [{"name": "custom", "type": "string", **option}]}
+            api.portal.set_registry_record(f"{PREFIX}.ts_schema", schema)
+            with self.assertRaises(TypesenseError):
+                self.connector.clear()
+        self.assertFalse(self.server.collections)
 
+    def test_foreign_or_invalid_targets_are_never_used(self):
+        for target in (
+            "dev-site-content-0",
+            "dev-site-content-01",
+            "dev-site-content-1/more",
+            "other-1",
+            "dev-site-content-1-other-2",
+            "dev-site-content",
+        ):
+            with self.subTest(target=target):
+                for operation in (
+                    self.connector.use_collection,
+                    lambda name: self.connector.index([{"id": "a"}], name),
+                    lambda name: self.connector.delete(["a"], name),
+                ):
+                    with self.assertRaises(TypesenseError):
+                        operation(target)
+        self.assertFalse(self.server.aliases)
 
-class TestUninstall(unittest.TestCase):
-    """Test the uninstall handler."""
-
-    def setUp(self):
-        patcher = mock.patch.object(setuphandlers, "restore_indexes")
-        self.restore_indexes = patcher.start()
-        self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(setuphandlers, "forget_documents")
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_portal_catalog_gets_its_indexes_back_without_a_connection(self):
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=None):
+    def test_without_connector_the_catalog_still_gets_its_indexes_back(self):
+        with (
+            patch.object(setuphandlers, "_get_connector", return_value=None),
+            patch.object(setuphandlers, "restore_indexes") as restore,
+        ):
+            setuphandlers.post_install(None)
             setuphandlers.uninstall(None)
-        self.restore_indexes.assert_called_once_with()
-
-    def test_no_connector_logs_warning(self):
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=None):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.uninstall(None)
-                mock_log.warning.assert_called_once()
-                self.assertIn("not found", mock_log.warning.call_args[0][0])
-
-    def test_not_enabled_skips(self):
-        connector = mock.Mock()
-        connector.enabled = False
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.uninstall(None)
-                mock_log.info.assert_called_once()
-                self.assertIn("not enabled", mock_log.info.call_args[0][0])
-
-    def test_connection_failure_logs_warning(self):
-        connector = mock.Mock()
-        connector.enabled = True
-        connector.test_connection.side_effect = Exception("timeout")
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log") as mock_log:
-                setuphandlers.uninstall(None)
-                mock_log.warning.assert_called_once()
-                self.assertIn("Could not connect", mock_log.warning.call_args[0][0])
-
-    def test_successful_uninstall_deletes_aliased_collection(self):
-        """When an alias exists, delete the aliased collection and the alias."""
-        connector = mock.Mock()
-        connector.enabled = True
-        connector.collection_base_name = "plone"
-
-        mock_client = mock.Mock()
-        connector.get_client.return_value = mock_client
-
-        # Mock aliases["plone"].retrieve() -> {"collection_name": "plone-1"}
-        mock_alias_obj = mock.Mock()
-        mock_alias_obj.retrieve.return_value = {"collection_name": "plone-1"}
-        mock_client.aliases.__getitem__ = mock.Mock(
-            side_effect=lambda key: mock_alias_obj
-        )
-
-        # Mock collections["plone-1"].delete()
-        mock_collection_obj = mock.Mock()
-        mock_client.collections.__getitem__ = mock.Mock(
-            return_value=mock_collection_obj
-        )
-
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log"):
-                setuphandlers.uninstall(None)
-
-        connector.test_connection.assert_called_once()
-        mock_collection_obj.delete.assert_called_once()
-        mock_alias_obj.delete.assert_called_once()
-
-    def test_uninstall_no_alias_deletes_collection_directly(self):
-        """When no alias exists, fall back to deleting the collection directly."""
-        connector = mock.Mock()
-        connector.enabled = True
-        connector.collection_base_name = "plone"
-
-        mock_client = mock.Mock()
-        connector.get_client.return_value = mock_client
-
-        # Mock aliases["plone"].retrieve() raises (no alias)
-        mock_alias_obj = mock.Mock()
-        mock_alias_obj.retrieve.side_effect = Exception("not found")
-        mock_client.aliases.__getitem__ = mock.Mock(
-            return_value=mock_alias_obj
-        )
-
-        # Mock collections["plone"].delete()
-        mock_collection_obj = mock.Mock()
-        mock_client.collections.__getitem__ = mock.Mock(
-            return_value=mock_collection_obj
-        )
-
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log"):
-                setuphandlers.uninstall(None)
-
-        mock_client.collections.__getitem__.assert_called_with("plone")
-        mock_collection_obj.delete.assert_called_once()
-
-    def test_uninstall_empty_collection_name_skips_deletion(self):
-        """When collection_base_name is empty, skip deletion."""
-        connector = mock.Mock()
-        connector.enabled = True
-        connector.collection_base_name = ""
-        mock_client = mock.Mock()
-        connector.get_client.return_value = mock_client
-
-        with mock.patch.object(setuphandlers, "_get_connector", return_value=connector):
-            with mock.patch.object(setuphandlers, "log"):
-                setuphandlers.uninstall(None)
-
-        connector.get_client.assert_called_once()
+        restore.assert_called_once_with()
 
 
 class TestHiddenProfiles(unittest.TestCase):
-    """Test the HiddenProfiles utility."""
-
     def test_hidden_profiles(self):
-        hp = setuphandlers.HiddenProfiles()
-        profiles = hp.getNonInstallableProfiles()
-        self.assertIn("plone.typesense:uninstall", profiles)
-
-    def test_hidden_products(self):
-        hp = setuphandlers.HiddenProfiles()
-        products = hp.getNonInstallableProducts()
-        self.assertIn("plone.typesense.upgrades", products)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        profiles = setuphandlers.HiddenProfiles()
+        self.assertIn("plone.typesense:uninstall", profiles.getNonInstallableProfiles())
+        self.assertIn("plone.typesense.upgrades", profiles.getNonInstallableProducts())

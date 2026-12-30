@@ -1,5 +1,7 @@
 """Keep Typesense in step with the transactions of Plone, it has none of its own."""
 
+from weakref import WeakSet
+
 import transaction
 from transaction.interfaces import IDataManagerSavepoint, ISavepointDataManager
 from zope.interface import implementer
@@ -29,6 +31,7 @@ class TransactionChanges:
 
     def __init__(self):
         self.actions = IndexingActions()
+        self.open_results = WeakSet()
         #: The ids of all documents sent so far, with the paths their content had.
         self.sent = {}
         #: The ids of those that a rollback has made wrong.

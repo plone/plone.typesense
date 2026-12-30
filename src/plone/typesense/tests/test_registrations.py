@@ -173,7 +173,7 @@ class TestUpgradeSteps(RegistrationTestBase):
     def test_profile_version_matches_the_upgrade_steps(self):
         setup = api.portal.get_tool("portal_setup")
         version = setup.getVersionForProfile("plone.typesense:default")
-        self.assertEqual("4", version)
+        self.assertEqual("5", version)
 
     def test_an_upgrade_step_leads_to_the_current_version(self):
         """A version bump without a step strands every existing site."""
@@ -204,7 +204,7 @@ class TestUpgradeSteps(RegistrationTestBase):
     def test_installed_profile_is_up_to_date(self):
         setup = api.portal.get_tool("portal_setup")
         self.assertEqual(
-            "4", setup.getLastVersionForProfile("plone.typesense:default")[0]
+            "5", setup.getLastVersionForProfile("plone.typesense:default")[0]
         )
 
 
@@ -216,12 +216,6 @@ class TestControlPanelSettings(RegistrationTestBase):
             "plone.typesense.typesense_controlpanel.raise_search_exception"
         )
         self.assertFalse(value)
-
-    def test_search_api_key_record_exists(self):
-        value = api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.search_api_key"
-        )
-        self.assertEqual("", value)
 
 
 class TestDeadModulesImport(unittest.TestCase):

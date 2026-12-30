@@ -2,6 +2,8 @@
 
 from zope.i18n import interpolate, translate
 
+from plone.typesense import _
+
 
 class LocalizedError(Exception):
     """An error with a message for users, ``str`` returns its English text for the log."""
@@ -21,4 +23,6 @@ def get_error_text(error, request):
     """Return the message of any error, in the language of the user if there is a translation."""
     if isinstance(error, LocalizedError):
         return error.render(lambda message: translate(message, context=request))
-    return str(error)
+    return translate(
+        _("Typesense request failed. Contact the server administrator."), context=request
+    )

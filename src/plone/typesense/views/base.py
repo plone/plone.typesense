@@ -61,6 +61,6 @@ class MaintenanceView(BrowserView):
         try:
             return operation()
         except Exception as exc:  # NOQA W0703
-            log.error("Typesense maintenance operation failed", exc_info=True)
+            log.error("Typesense maintenance operation failed: %s", type(exc).__name__)
             self.error = get_error_text(exc, self.request)
             return None

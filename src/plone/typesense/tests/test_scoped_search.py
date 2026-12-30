@@ -87,7 +87,7 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
 
     def setUp(self):
         super().setUp()
-        api.portal.set_registry_record(f"{PREFIX}.search_api_key", "search-key-12345")
+        self.configure(search_key='search-key-12345')
         maintenance.reindex_site()
         self.addCleanup(logout)
 
@@ -146,15 +146,14 @@ class TestScopedSearchKeyView(TypesenseEndToEndBase):
         self.assertIn("id:!=[`retracted`]", self.get()[1]["filter_by"])
 
     def test_there_is_no_key_without_a_complete_setup(self):
-        for name, value in (("search_api_key", ""), ("enabled", False)):
-            with self.subTest(name):
-                before = api.portal.get_registry_record(f"{PREFIX}.{name}")
-                api.portal.set_registry_record(f"{PREFIX}.{name}", value)
+        for enabled, key in ((True, None), (False, 'search-key-12345')):
+            with self.subTest(enabled=enabled):
+                self.configure(search_key=key)
+                api.portal.set_registry_record(f'{PREFIX}.enabled', enabled)
                 answer, params = self.get()
                 self.assertEqual(503, self.request.response.getStatus())
                 self.assertIsNone(params)
-                self.assertNotIn("key", answer)
-                api.portal.set_registry_record(f"{PREFIX}.{name}", before)
+                self.assertNotIn('key', answer)
 
     def test_there_is_no_key_if_the_filter_fails(self):
         with patch("plone.typesense.manager.TypesenseManager.get_visible_filter") as get_filter:

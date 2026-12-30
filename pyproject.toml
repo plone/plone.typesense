@@ -60,6 +60,9 @@ Documentation = "https://github.com/collective/plone.typesense"
 Repository = "https://github.com/collective/plone.typesense.git"
 Issues = "https://github.com/collective/plone.typesense/issues"
 
+[project.scripts]
+plone-typesense = "plone.typesense.deployment:main"
+
 [project.entry-points."z3c.autoinclude.plugin"]
 target = "plone"
 

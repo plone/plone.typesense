@@ -141,7 +141,7 @@ class TestConvertView(MaintenanceBase):
         self.make_content(count=2)
         self.flush()
         # A document Plone no longer knows about.
-        collection = self.server.resolve("content")
+        collection = self.connector.current_collection
         self.server.documents[collection]["stale-uid"] = {
             "id": "stale-uid",
             "Title": "Stale",
@@ -158,11 +158,11 @@ class TestConvertView(MaintenanceBase):
 
     def test_searches_use_the_old_collection_until_the_new_one_is_filled(self):
         self.make_content(count=2)
-        old = self.server.resolve("content")
+        old = self.connector.current_collection
         used = []
 
         def index_documents(*args):
-            used.append(self.server.resolve("content"))
+            used.append(self.connector.current_collection)
             return original(*args)
 
         original = maintenance.index_documents
@@ -172,21 +172,21 @@ class TestConvertView(MaintenanceBase):
 
         # The second call looks for changes others have made during the rebuild.
         self.assertEqual([old, new], used)
-        self.assertEqual([self.server.resolve("content")], list(self.server.documents))
+        self.assertEqual([self.connector.current_collection], list(self.server.documents))
 
     def test_a_failed_rebuild_keeps_the_old_collection(self):
         self.make_content(count=2)
-        old = self.server.resolve("content")
+        old = self.connector.current_collection
         api.portal.set_registry_record(f"{PREFIX}.index_batch_size", 1)
         results = [[], RuntimeError("no memory left")]
         with mock.patch.object(self.connector, "index", side_effect=results):
             view = self.post("typesense-convert")
-        self.assertEqual("no memory left", view.error)
-        self.assertEqual(old, self.server.resolve("content"))
+        self.assertNotIn("no memory left", view.error)
+        self.assertEqual(old, self.connector.current_collection)
         self.assertTrue(self.server.documents[old])
 
         self.post("typesense-convert")
-        self.assertEqual([self.server.resolve("content")], list(self.server.documents))
+        self.assertEqual([self.connector.current_collection], list(self.server.documents))
 
     def test_convert_refills_the_collection(self):
         self.make_content(count=2)
@@ -201,7 +201,7 @@ class TestSyncView(MaintenanceBase):
     def test_sync_indexes_what_typesense_is_missing(self):
         self.make_content(count=2)
         self.flush()
-        collection = self.server.resolve("content")
+        collection = self.connector.current_collection
         # Lose one document behind Plone's back.
         lost = next(
             doc_id
@@ -220,7 +220,7 @@ class TestSyncView(MaintenanceBase):
     def test_sync_deletes_orphans(self):
         self.make_content(count=1)
         self.flush()
-        collection = self.server.resolve("content")
+        collection = self.connector.current_collection
         self.server.documents[collection]["orphan-uid"] = {
             "id": "orphan-uid",
             "Title": "Orphan",

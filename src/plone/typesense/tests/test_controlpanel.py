@@ -40,22 +40,16 @@ class ControlPanelBase(MaintenanceBase):
 
 
 class TestControlPanel(ControlPanelBase):
-    def test_another_collection_gets_filled(self):
-        replace_indexes(["Title"])
-        self.submit(collection="other")
-        self.assertEqual("other", api.portal.get_registry_record(f"{PREFIX}.collection"))
-        self.assertEqual(["item-0", "item-1"], self.found())
-
     def test_a_changed_schema_keeps_the_documents(self):
         replace_indexes(["Title"])
         self.submit(ts_schema='{"fields": [{"name": "Title", "type": "string", "stem": true}]}')
         self.assertEqual(["item-0", "item-1"], self.found())
 
     def test_other_settings_do_not_rebuild(self):
-        collection = self.server.resolve("content")
+        collection = self.server.resolve("dev-site-content")
         self.submit(bulk_size="17")
         self.assertEqual(17, api.portal.get_registry_record(f"{PREFIX}.bulk_size"))
-        self.assertEqual(collection, self.server.resolve("content"))
+        self.assertEqual(collection, self.server.resolve("dev-site-content"))
 
     def test_switching_off_brings_the_indexes_back(self):
         replace_indexes(["Title"])
@@ -65,7 +59,7 @@ class TestControlPanel(ControlPanelBase):
         self.assertEqual(["item-0", "item-1"], self.found())
 
     def test_the_rebuild_button(self):
-        self.server.documents[self.server.resolve("content")].clear()
+        self.server.documents[self.server.resolve("dev-site-content")].clear()
         messages = self.submit("clear_and_rebuild")
         self.assertIn("Typesense has 3 of 3 documents.", messages)
         self.assertEqual(3, len(self.server.all_documents()))
@@ -75,7 +69,7 @@ class TestControlPanel(ControlPanelBase):
         self.assertIn("Connection success, Typesense is healthy.", messages)
 
     def test_a_failed_connection_test(self):
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
         messages = self.submit("test_connection")
         self.assertTrue(any(message.startswith("Typesense error") for message in messages))
@@ -114,7 +108,7 @@ class TestIndexesView(ControlPanelBase):
         self.assertFalse(any(self.indexes()[name]["is_selectable"] for name in names))
 
     def test_missing_documents_are_reported(self):
-        self.server.documents[self.server.resolve("content")].clear()
+        self.server.documents[self.server.resolve("dev-site-content")].clear()
         self.request.form.update(names=["Title"], replace="1")
         self.assertIn("lacks 3 documents", self.post("typesense-indexes").error)
         self.assertEqual(set(), replaced_indexes(self.catalog))

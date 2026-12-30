@@ -23,7 +23,7 @@ from zope.component import getUtility
 from plone.typesense import maintenance
 from plone.typesense.replacement import replace_indexes
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
-from plone.typesense.testing import PLONE_TYPESENSE_FUNCTIONAL_TESTING
+from plone.typesense.testing import PLONE_TYPESENSE_FUNCTIONAL_TESTING, TestCredentials
 from plone.typesense.tests.fake_typesense import FakeTypesenseServer
 
 
@@ -87,17 +87,14 @@ class TypesenseEndToEndBase(unittest.TestCase):
         setRoles(self.portal, TEST_USER_ID, ["Manager"])
         self.server.reset()
 
-        api.portal.set_registry_record(f"{PREFIX}.host", "127.0.0.1")
-        api.portal.set_registry_record(f"{PREFIX}.port", str(self.server.port))
-        api.portal.set_registry_record(f"{PREFIX}.protocol", "http")
-        api.portal.set_registry_record(f"{PREFIX}.api_key", self.server.api_key)
-        api.portal.set_registry_record(f"{PREFIX}.collection", "content")
+        self.credentials = TestCredentials(self.addCleanup)
+        self.configure()
         api.portal.set_registry_record(f"{PREFIX}.enabled", True)
-
-        # The connector caches its client per thread; drop it so the new
-        # host/port from the registry are picked up.
         self.connector = getUtility(ITypesenseConnector)
         self.connector.data.client = None
+
+    def configure(self, port=None, **options):
+        self.credentials.configure(port or self.server.port, **options)
 
     def tearDown(self):
         api.portal.set_registry_record(f"{PREFIX}.enabled", False)

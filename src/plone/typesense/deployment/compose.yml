@@ -1,0 +1,12 @@
+services:
+  typesense:
+    image: typesense/typesense:${TYPESENSE_VERSION:?Set TYPESENSE_VERSION in .env}
+    restart: unless-stopped
+    stop_grace_period: 1m
+    command: ["--data-dir=/data"]
+    environment:
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:?Set TYPESENSE_API_KEY in .env}
+    ports:
+      - "127.0.0.1:${TYPESENSE_PORT:-8108}:8108"
+    volumes:
+      - ./data:/data

@@ -1,5 +1,0 @@
-===============
-plone.typesense
-===============
-
-User documentation

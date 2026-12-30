@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
 """Installer for the plone.typesense package."""
 
+from pathlib import Path
+
 from setuptools import find_packages
 from setuptools import setup
 
 
 long_description = "\n\n".join(
-    [
-        open("README.rst").read(),
-        open("CONTRIBUTORS.rst").read(),
-        open("CHANGES.rst").read(),
-    ]
+    Path(__file__).with_name(name).read_text(encoding="utf-8")
+    for name in ("README.md", "CONTRIBUTORS.md", "CHANGELOG.md")
 )
 
 
@@ -19,6 +18,7 @@ setup(
     version="1.0a1",
     description="Typesense Plone integration",
     long_description=long_description,
+    long_description_content_type="text/markdown",
     # Get more from https://pypi.org/classifiers/
     classifiers=[
         "Environment :: Web Environment",

@@ -89,7 +89,7 @@ four tests add about 10 seconds to a real-server run; 10 000 documents takes
 about 16 minutes, nearly all of it creating Plone content.
 
 What the numbers said the last time they were taken is written up under stages
-10.1 and 10.2 of [plans/NEXT-STEPS.md](../plans/NEXT-STEPS.md) — including the
+10.1 and 10.2 of [plans/NEXT-STEPS.md](https://github.com/plone/plone.typesense/blob/main/plans/NEXT-STEPS.md) — including the
 caveat that the catalog side of the comparison runs on an all-in-RAM
 `DemoStorage` with a warm cache, and is therefore flattered.
 

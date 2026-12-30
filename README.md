@@ -1,6 +1,4 @@
-===============
-plone.typesense
-===============
+# plone.typesense
 
 Typesense search engine integration for Plone
 
@@ -111,8 +109,7 @@ leaked keys immediately. Review keys after interrupted provisioning. Uninstall
 removes only the mapped alias and current collection, not the issued keys.
 
 
-Searching inside files
-......................
+### Searching inside files
 
 The text inside an uploaded PDF or office document only reaches Typesense if
 something can turn it into plain text. Plone does this itself through
@@ -161,14 +158,14 @@ Maik Derstappen, [derico.de](https://derico.de), <md@derico.de>
 Contributors
 ------------
 
-Put your name here, you deserve it!
-
-- ?
+See [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 
 Contribute
 ----------
 
+- [Development](DEVELOP.md)
+- [Changelog](CHANGELOG.md)
 - Issue Tracker: https://github.com/plone/plone.typesense/issues
 - Source Code: https://github.com/plone/plone.typesense
 
@@ -182,4 +179,4 @@ If you are having issues, please let us know.
 License
 -------
 
-The project is licensed under the GPLv2.
+The project is licensed under the [GPLv2](LICENSE.md).

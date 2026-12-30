@@ -5,7 +5,7 @@ this key each user can only find items that a search in Plone shows them as well
 
 ## Setup
 
-1. Browser access is off by default. Have the operator [provision the site](../README.md#one-server-separate-credentials-for-each-site)
+1. Browser access is off by default. Have the operator [provision the site](https://github.com/plone/plone.typesense/blob/main/README.md#one-server-separate-credentials-for-each-site)
    with `--browser-search` (also `--rotate` for an existing entry). This puts a separate
    `documents:search` parent in `search_key`, restricted to this site's numbered collections.
    Restart all workers and rebuild. Never give Plone the bootstrap key.

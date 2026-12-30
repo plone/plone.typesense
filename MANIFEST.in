@@ -1,6 +1,6 @@
 graft src/plone
 graft docs
-include *.rst
+include README.md CONTRIBUTORS.md CHANGELOG.md DEVELOP.md LICENSE.md LICENSE.GPL
 exclude tox.ini
 exclude *.txt
 exclude .gitlab-ci.yml

@@ -56,6 +56,14 @@ class TestUpgrade5(unittest.TestCase):
         self.assertEqual(("5",), self.setup.getLastVersionForProfile(PROFILE))
         self.assertEqual(self.settings, self.typesense_settings())
 
+    def test_enabled_site_can_upgrade_offline_before_provisioning(self):
+        self.setup.setLastVersionForProfile(PROFILE, "3")
+        self.registry[f"{REGISTRY_PREFIX}.enabled"] = True
+        self.setup.upgradeProfile(PROFILE)
+        self.assertEqual(("5",), self.setup.getLastVersionForProfile(PROFILE))
+        self.assertNotIn(f"{REGISTRY_PREFIX}.api_key", self.registry)
+        self.assertTrue(self.registry[f"{REGISTRY_PREFIX}.enabled"])
+
     def test_profile_reimport_also_purges_old_records(self):
         del self.registry.records[f"{REGISTRY_PREFIX}.search_api_key"]
         self.setup.runAllImportStepsFromProfile(f"profile-{PROFILE}")

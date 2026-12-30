@@ -2,16 +2,15 @@
 
 import json
 import re
+import secrets
 import sys
 from http.client import HTTPConnection, HTTPException
+
+from plone.typesense.credentials import numbered
 
 
 class ProvisionError(Exception):
     """An operator-facing error that may be printed without revealing keys."""
-
-
-def numbered(alias):
-    return f"^{alias}-[1-9][0-9]*$"
 
 
 def key_specs(alias, browser_search):
@@ -34,6 +33,27 @@ def key_specs(alias, browser_search):
     yield "alias_key", ["aliases:get", "aliases:upsert", "aliases:delete"], alias
     if browser_search:
         yield "search_key", ["documents:search"], numbered(alias)
+
+
+def _verify_grants(site, keys):
+    grant_id = site.get("grant_id")
+    if not grant_id:
+        raise ProvisionError("No grant identity. Verify ownership and provision a fresh namespace.")
+    by_id = {key["id"]: key for key in keys}
+    for field, actions, scope in key_specs(site["alias"], "search_key" in site):
+        key = by_id.get(site["key_ids"][field])
+        if (
+            not key
+            or key["description"] != _description(site, field)
+            or set(key["actions"]) != set(actions)
+            or key["collections"] != [scope]
+            or key["value_prefix"] != site[field][:4]
+        ):
+            raise ProvisionError("Stale credentials. Verify ownership before reprovisioning.")
+
+
+def _description(site, field):
+    return f"plone.typesense {site['alias']} {field} {site['grant_id']}"
 
 
 class Server:
@@ -89,21 +109,24 @@ class Server:
                 continue
             if alias in (name, target) or physical.fullmatch(name) or physical.fullmatch(target):
                 raise ProvisionError("An existing alias conflicts with this namespace.")
-        if not existing:
+        keys = self.request("GET", "/keys")["keys"]
+        if existing:
+            _verify_grants(existing, keys)
+        else:
             # A different credentials file can reserve a site before its first rebuild.
-            for key in self.request("GET", "/keys")["keys"]:
+            for key in keys:
                 for scope in key["collections"]:
                     if scope in (alias, physical.pattern) or physical.fullmatch(scope):
                         raise ProvisionError("Existing API keys reserve this namespace.")
 
     def create_site(self, alias, browser_search, rollback):
-        site = {"alias": alias, "key_ids": {}}
+        site = {"alias": alias, "key_ids": {}, "grant_id": secrets.token_hex(16)}
         for field, actions, scope in key_specs(alias, browser_search):
             key = self.request(
                 "POST",
                 "/keys",
                 {
-                    "description": f"plone.typesense {alias} {field}",
+                    "description": _description(site, field),
                     "actions": actions,
                     "collections": [scope],
                 },

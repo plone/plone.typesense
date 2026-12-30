@@ -31,6 +31,7 @@ from plone.typesense.queueprocessor import get_version
 from plone.typesense.queueprocessor import IndexProcessor
 from plone.typesense.queueprocessor import remember_unsent
 from plone.typesense.queueprocessor import remember_viewable
+from plone.typesense.queueprocessor import site_object
 from plone.typesense.read_permissions import get_private_fields
 from plone.typesense.read_permissions import get_restricted_names
 from plone.typesense.read_permissions import is_viewable
@@ -101,7 +102,7 @@ def typesense_uids(connector=None):
 
 def _export(fields, connector=None):
     connector = connector or get_connector()
-    documents = connector.get_client().collections[connector.current_collection].documents
+    documents = connector.documents
     exported = documents.export({"include_fields": fields})
     return decode_export(exported)
 
@@ -164,7 +165,6 @@ def index_documents(documents, connector=None, collection=None):
     """
     connector = connector or get_connector()
     processor = IndexProcessor()
-    portal = api.portal.get()
     documents = iter(documents)
     result = IndexedDocuments()
     while pairs := list(islice(documents, get_index_batch_size())):
@@ -173,7 +173,7 @@ def index_documents(documents, connector=None, collection=None):
         for uid, path in pairs:
             data = None
             try:
-                obj = portal.unrestrictedTraverse(path, None)
+                obj = site_object(path)
                 obj = processor.get_object(uid) if obj is None else obj
                 if obj is not None:
                     viewable = is_viewable(obj)

@@ -340,6 +340,14 @@ msgstr ""
 msgid "Typesense request failed. Contact the server administrator."
 msgstr ""
 
+#: ../upgrades/5.zcml:10
+msgid "Remove server-managed Typesense settings"
+msgstr ""
+
+#: ../upgrades/5.zcml:11
+msgid "Delete legacy credentials, connection destinations and collection names from the Plone registry."
+msgstr ""
+
 msgid "Typesense is not configured for this site."
 msgstr ""
 

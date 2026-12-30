@@ -100,19 +100,7 @@ PLONE_TYPESENSE_ACCEPTANCE_TESTING = FunctionalTesting(
 )
 
 
-# ---------------------------------------------------------------------------
-# Testing against a real Typesense server
-#
-# The fake in tests/fake_typesense.py proves what Plone sends and enforces the
-# rules Typesense documents, but it cannot prove a real server accepts it.
-# This layer points the add-on at an actual instance.
-#
-#     ./start-typesense.sh .venv/bin/python -m pytest \
-#         src/plone/typesense/tests/test_real_typesense_search.py
-#
-# Without TYPESENSE_TEST_SERVER the tests using it skip, so the suite still
-# runs anywhere.
-# ---------------------------------------------------------------------------
+# See docs/testing.md for the disposable real-server fixture.
 
 REAL_TYPESENSE_HOST = "127.0.0.1"
 REAL_TYPESENSE_PORT = os.environ.get("TYPESENSE_PORT", "")

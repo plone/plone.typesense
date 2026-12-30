@@ -216,8 +216,7 @@ class TypesenseManager:
 
     def get_document(self, hit: dict) -> dict:
         """Return the document of a hit without its full text."""
-        connector = self.connector
-        documents = connector.get_client().collections[connector.current_collection].documents
+        documents = self.connector.documents
         try:
             return documents[hit["id"]].retrieve({"exclude_fields": "SearchableText"})
         except Exception:  # NOQA W0703 - the hit itself is good enough
@@ -313,9 +312,8 @@ class TypesenseManager:
         params = {"include_fields": ",".join(fields)}
         if filter_by:
             params["filter_by"] = filter_by
-        with connector.request() as client:
-            documents = client.collections[connector.current_collection].documents
-            exported = documents.export(params)
+        with connector.request():
+            exported = connector.documents.export(params)
         yield from decode_export(exported)
 
     def _search_all(self, params: dict) -> Iterator[dict]:

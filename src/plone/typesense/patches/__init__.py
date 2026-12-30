@@ -12,10 +12,11 @@ from plone.typesense import maintenance
 from plone.typesense.exposed_fields import check_private_fields
 from plone.typesense.interfaces import ITypesenseSearchIndexQueueProcessor
 from plone.typesense.manager import TypesenseManager
-from plone.typesense.queueprocessor import document_id
+from plone.typesense.queueprocessor import belongs_to_site, document_id, owning_site
 from Products.CMFCore.indexing import processQueue
 from ZODB.POSException import ConflictError
 from zope.component import queryUtility
+from zope.component.hooks import getSite, site
 
 
 def safeSearchResults(self, REQUEST=None, **kw):
@@ -70,9 +71,35 @@ def unrestrictedSearchResults(self, REQUEST=None, **kw):
 def _get_processor(catalog):
     """Return what sends changes to Typesense, or None if this catalog is none of its business."""
     processor = queryUtility(ITypesenseSearchIndexQueueProcessor, name="typesense")
-    if processor is None or catalog.getId() != "portal_catalog" or not processor.active:
+    if (
+        processor is None
+        or catalog.getId() != "portal_catalog"
+        or not processor.active
+        or not belongs_to_site(catalog)
+    ):
         return None
     return processor
+
+
+def _dispatch_in_site(operation, obj, *args, **kwargs):
+    # CMFCore looks up portal_catalog in the active site, not on the queued object.
+    portal = owning_site(obj)
+    if portal is None or aq_base(portal) is aq_base(owning_site(getSite())):
+        return operation(obj, *args, **kwargs)
+    with site(portal):
+        return operation(obj, *args, **kwargs)
+
+
+def index(self, obj, attributes=None):
+    return _dispatch_in_site(self._old_index, obj, attributes)
+
+
+def reindex(self, obj, attributes=None, update_metadata=1):
+    return _dispatch_in_site(self._old_reindex, obj, attributes, update_metadata)
+
+
+def unindex(self, obj):
+    return _dispatch_in_site(self._old_unindex, obj)
 
 
 def catalog_object(self, object, uid=None, idxs=None, update_metadata=1, pghandler=None):
@@ -85,7 +112,9 @@ def catalog_object(self, object, uid=None, idxs=None, update_metadata=1, pghandl
     try:
         processor = _get_processor(self)
         if processor is not None:
-            content = object._getWrappedObject() if IIndexableObjectWrapper.providedBy(object) else object
+            content = (
+                object._getWrappedObject() if IIndexableObjectWrapper.providedBy(object) else object
+            )
             processor.index(content, idxs)
     except ConflictError:
         raise

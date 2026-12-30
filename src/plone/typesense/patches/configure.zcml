@@ -33,6 +33,28 @@
       preserveOriginal="True"
   />
 
+  <monkey:patch
+      original="index"
+      replacement=".index"
+      class="Products.CMFCore.indexing.PortalCatalogProcessor"
+      description="Index queued content in its own Plone site"
+      preserveOriginal="True"
+  />
+  <monkey:patch
+      original="reindex"
+      replacement=".reindex"
+      class="Products.CMFCore.indexing.PortalCatalogProcessor"
+      description="Reindex queued content in its own Plone site"
+      preserveOriginal="True"
+  />
+  <monkey:patch
+      original="unindex"
+      replacement=".unindex"
+      class="Products.CMFCore.indexing.PortalCatalogProcessor"
+      description="Unindex queued content in its own Plone site"
+      preserveOriginal="True"
+  />
+
   <!-- Every change of portal_catalog also goes to Typesense -->
   <monkey:patch
       original="catalog_object"

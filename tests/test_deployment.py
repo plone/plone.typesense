@@ -1,6 +1,8 @@
 """Exercise the packaged commands without installing a server or touching systemd."""
 
+import fcntl
 import json
+import os
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock
@@ -21,7 +23,7 @@ def server(monkeypatch):
         if method == "GET":
             return responses[path]
         if method == "POST" and path == "/keys":
-            key = dict(body, id=len(issued), value=f"secret-{len(issued)}")
+            key = dict(body, id=len(issued), value=f"secret-{len(issued)}", value_prefix="secr")
             issued.append(key)
             return key
         if method == "DELETE":
@@ -200,6 +202,51 @@ def test_namespace_already_reserved(run, credentials, server, resource, data):
     run(status=1)
     assert not credentials.exists()
     assert all(call.args[0] == "GET" for call in Server.request.call_args_list)
+
+
+def test_rotation_refuses_a_reassigned_namespace(run, credentials, server):
+    run()
+    stale = credentials.read_bytes()
+    credentials.unlink()
+    server["/keys"]["keys"].clear()
+    run(path="/Replacement")
+    credentials.write_bytes(stale)
+    run("--rotate", status=1)
+    assert credentials.read_bytes() == stale
+    assert len(server["/keys"]["keys"]) == 2
+
+
+@pytest.mark.parametrize("field", ["actions", "collections", "value_prefix"])
+def test_repeat_and_rotation_require_matching_live_grants(run, credentials, server, field):
+    run()
+    original = credentials.read_bytes()
+    server["/keys"]["keys"][0][field] = ["*"]
+    run(status=1)
+    run("--rotate", status=1)
+    assert credentials.read_bytes() == original
+    assert len(server["/keys"]["keys"]) == 2
+
+
+def test_provisioning_lock_survives_replacement_of_dotenv(run, tmp_path):
+    request = Server.request.side_effect
+
+    def replace_env(*args):
+        env = tmp_path / ".env"
+        replacement = tmp_path / "updated"
+        replacement.touch(mode=0o600)
+        replacement.write_text(env.read_text())
+        replacement.replace(env)
+        directory = os.open(tmp_path, os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(directory)
+        Server.request.side_effect = request
+        return request(*args)
+
+    Server.request.side_effect = replace_env
+    run()
 
 
 def test_rotation_refuses_a_foreign_alias_target(run, credentials, server):

@@ -13,8 +13,10 @@ from Acquisition import aq_base
 from Acquisition import aq_get
 from Acquisition import aq_parent
 from math import ceil
+from plone.typesense import _
 from plone.typesense import interfaces
 from plone.typesense import log
+from plone.typesense.global_utilities.typesense import TypesenseError
 from plone.typesense.utils import get_brain_from_path
 from Products.ZCatalog.CatalogBrains import AbstractCatalogBrain
 from Products.ZCatalog.interfaces import ICatalogBrain
@@ -109,6 +111,11 @@ def _snippets(hit):
     return fragments
 
 
+def _check_catalog(manager, catalog):
+    if aq_base(manager.catalog) is not aq_base(catalog):
+        raise TypesenseError(_("Unexpected Typesense collection."))
+
+
 def BrainFactory(manager):
     catalog = manager.catalog
     zcatalog = catalog._catalog
@@ -128,6 +135,7 @@ def BrainFactory(manager):
         if brain is None:
             # The catalog does not know this path any more; serve what
             # Typesense has rather than dropping the result.
+            _check_catalog(manager, catalog)
             brain = TypesenseBrain(manager.get_document(document), catalog)
 
         if highlight:
@@ -168,6 +176,7 @@ class TypesenseResult:
 
     def __init__(self, manager, query):
         self.manager = manager
+        self.catalog = manager.catalog
         self.start = max(int(query.get("b_start") or 0), 0)
         size = query.get("b_size")
         limit = int(query.get("sort_limit") or 0) or None if size is None else int(size)
@@ -200,6 +209,7 @@ class TypesenseResult:
         return TypesenseQueryAssembler(request, manager)
 
     def _load_pages(self, numbers):
+        _check_catalog(self.manager, self.catalog)
         starts = [self.start + number * self.page_size for number in numbers]
         results = self.manager.load_pages(self.query, self.sort, starts, self.page_size)
         self.pages |= {n: result.get("hits", []) for n, result in zip(numbers, results)}

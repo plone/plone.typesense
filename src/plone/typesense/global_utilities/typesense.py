@@ -11,7 +11,7 @@ import typesense
 from plone import api
 from plone.typesense import _, log
 from plone.typesense.catalogindex import replaced_indexes
-from plone.typesense.credentials import site_credentials
+from plone.typesense.credentials import numbered, site_credentials
 from plone.typesense.filters import TypesenseFilterBuilder
 from plone.typesense.mapping import MappingAdapter
 
@@ -101,15 +101,18 @@ class TypesenseConnector:
         except Exception:
             return False
 
+    def _site_credentials(self):
+        return site_credentials("/".join(api.portal.get().getPhysicalPath()))
+
     def _credentials(self):
-        credentials = site_credentials("/".join(api.portal.get().getPhysicalPath()))
+        credentials = self._site_credentials()
         if credentials is None:
             raise TypesenseError(_("Typesense is not configured for this site."))
         return credentials
 
     @property
     def configured(self):
-        return site_credentials("/".join(api.portal.get().getPhysicalPath())) is not None
+        return self._site_credentials() is not None
 
     @property
     def search_key(self):
@@ -217,7 +220,7 @@ class TypesenseConnector:
 
     def _owned(self, name):
         alias = self.collection_base_name
-        if not isinstance(name, str) or not re.fullmatch(rf"{alias}-[1-9][0-9]*", name):
+        if not isinstance(name, str) or not re.fullmatch(numbered(alias), name):
             raise TypesenseError(_("Unexpected Typesense collection."))
         return name
 
@@ -242,6 +245,10 @@ class TypesenseConnector:
         except typesense.exceptions.ObjectNotFound:
             return name
         raise TypesenseError(_("Unexpected Typesense collection."))
+
+    @property
+    def documents(self):
+        return self.get_client().collections[self.current_collection].documents
 
     def _collection_exists(self, name):
         try:

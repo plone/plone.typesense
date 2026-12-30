@@ -7,6 +7,12 @@ import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
+SITE_PATH = re.compile(r"(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+")
+
+
+def numbered(alias):
+    return f"^{alias}-[1-9][0-9]*$"
+
 
 class InvalidCredentials(ValueError):
     def __init__(self):
@@ -40,7 +46,7 @@ def _validate_sites(sites):
         raise InvalidCredentials
     aliases, keys = set(), set()
     for path, site in sites.items():
-        if not re.fullmatch(r"(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+", path):
+        if not SITE_PATH.fullmatch(path):
             raise InvalidCredentials
         if not isinstance(site, dict) or site.keys() - {
             "alias",
@@ -48,6 +54,7 @@ def _validate_sites(sites):
             "alias_key",
             "search_key",
             "key_ids",
+            "grant_id",
         }:
             raise InvalidCredentials
         alias = site.get("alias")

@@ -16,7 +16,8 @@ def upgrade(context):
     """
     context.runImportStepFromProfile("profile-plone.typesense:default", "plone.app.registry")
     deleted = add_deleted_text_indexes()
-    if getUtility(ITypesenseConnector).enabled:
+    connector = getUtility(ITypesenseConnector)
+    if connector.enabled and connector.configured:
         maintenance.reindex_site()
         replace_indexes(deleted)
     elif deleted:

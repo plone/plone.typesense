@@ -78,7 +78,11 @@ mappings prevent a connection. [Testing](docs/testing.md) includes a disposable 
 }
 ```
 
-The generated file also records `key_ids`. Optional `additional_nodes` is a top-level
+The generated file also records `key_ids` and a random `grant_id`. Repeating or
+rotating verifies these against live keys and their permissions. If ownership
+cannot be verified after a restore or revocation, reconcile the server and file
+before retrying or provision a fresh namespace and rebuild. Never reuse a stale
+file to claim existing collections. Optional `additional_nodes` is a top-level
 list of trusted origins of the same cluster. `--browser-search` adds a `search_key`
 for [scoped browser search](docs/browser-search.md), disabled by default.
 The index and optional search key allow only numbered collections such as

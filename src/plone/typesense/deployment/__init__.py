@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from plone.typesense.credentials import parse_credentials
+from plone.typesense.credentials import SITE_PATH, parse_credentials
 
 from .server import ProvisionError, Server
 
@@ -118,21 +118,23 @@ def _rotation_notice(previous):
 def provision(args):
     if not all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", s) for s in (args.deployment, args.site_slug)):
         raise ProvisionError("Deployment and site slug must use lowercase letters, digits or '-'.")
-    if not re.fullmatch(r"(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+", args.site_path):
+    if not SITE_PATH.fullmatch(args.site_path):
         raise ProvisionError("Specify the physical Plone site path, e.g. /Plone.")
     alias = f"{args.deployment}-{args.site_slug}-content"
     if args.plone_unit is not None and os.geteuid() != 0:
         raise ProvisionError("Run as root to install a Plone unit drop-in.")
     _check_path(args.credentials)
     _check_path(args.env_file)
-    _check_private(args.env_file)
-    with args.env_file.open(encoding="utf-8") as env, ExitStack() as rollback:
-        # Serialize provisioning even across credentials files sharing this server.
-        fcntl.flock(env, fcntl.LOCK_EX)
-        server = Server(env.read())
+    with ExitStack() as locks, ExitStack() as rollback:
+        # The updater replaces .env, so lock its stable directory instead of the file.
+        directory = os.open(args.env_file.parent, os.O_DIRECTORY)
+        locks.callback(os.close, directory)
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        _check_private(args.env_file)
+        server = Server(args.env_file.read_text(encoding="utf-8"))
         config = _load(args.credentials, server.endpoint)
         previous = _check_site(args, config["sites"], alias)
-        server.check_namespace(alias, existing=bool(previous))
+        server.check_namespace(alias, existing=previous)
         if args.plone_unit is not None:
             _drop_in(args.plone_unit, args.credentials, rollback)
         if not previous or args.rotate:

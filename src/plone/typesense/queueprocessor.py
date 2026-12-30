@@ -29,9 +29,9 @@ from plone.typesense.text import split_long_text
 from plone.typesense.transactions import TransactionChanges
 from plone.uuid.interfaces import IUUID
 from Products.CMFCore.indexing import processQueue
+from Products.CMFCore.interfaces import ISiteRoot
 from random import sample
 from types import SimpleNamespace
-from weakref import WeakSet
 from ZODB.POSException import ConflictError
 from zope.component import getUtility
 from zope.component.hooks import site
@@ -72,6 +72,26 @@ MAX_QUEUED = 500
 def document_id(portal_type, uid, path):
     """Return the id of the Typesense document: comments have no UID, only a path."""
     return PORTAL_DOCUMENT_ID if portal_type == "Plone Site" else uid or path
+
+
+def owning_site(obj):
+    for item in getattr(obj, "aq_chain", ()):
+        if ISiteRoot.providedBy(item):
+            return item
+    return None
+
+
+def belongs_to_site(obj):
+    return aq_base(owning_site(obj)) is aq_base(api.portal.get())
+
+
+def site_object(path):
+    portal = api.portal.get()
+    root = "/".join(portal.getPhysicalPath())
+    if not (path == root or path.startswith(root + "/")) or ".." in path.split("/"):
+        return None
+    obj = portal.unrestrictedTraverse(path, None)
+    return obj if obj is not None and belongs_to_site(obj) else None
 
 
 def get_version(catalog, path, viewable):
@@ -161,7 +181,7 @@ class IndexProcessor(threading.local):
 
     @property
     def open_results(self):
-        return self._site_state()[1]
+        return self.get_changes().open_results
 
     @property
     def ts_connector(self):
@@ -201,7 +221,7 @@ class IndexProcessor(threading.local):
         """
         if obj is None:
             obj = self.get_object(uuid)
-        if obj is None:
+        if obj is None or not belongs_to_site(obj):
             log.warning("Could not find an object for %s.", uuid)
             return {}
         catalog = self.catalog
@@ -253,7 +273,9 @@ class IndexProcessor(threading.local):
         if uuid == PORTAL_DOCUMENT_ID:
             return api.portal.get()
         if uuid.startswith("/"):
-            return api.portal.get().unrestrictedTraverse(uuid, None)
+            if uuid not in api.portal.get_tool("portal_catalog")._catalog.uids:
+                return None
+            return site_object(uuid)
         return uuidToObject(uuid, unrestricted=True)
 
     def _enrich_with_blob_text(self, obj, index_data):
@@ -300,7 +322,8 @@ class IndexProcessor(threading.local):
 
     # -- collect the changes of a transaction
 
-    def _site_state(self):
+    def get_changes(self):
+        """Keep queued documents and lazy search results with the site that produced them."""
         current = transaction.get()
         try:
             sites = current.data(self)
@@ -310,17 +333,14 @@ class IndexProcessor(threading.local):
         path = api.portal.get().getPhysicalPath()
         if path not in sites:
             changes = TransactionChanges()
-            sites[path] = changes, WeakSet()
+            sites[path] = changes
             current.addAfterAbortHook(self._restore_site, (api.portal.get(), changes))
         return sites[path]
-
-    def get_changes(self):
-        return self._site_state()[0]
 
     def get_changed_ids(self):
         """Return the ids of all documents that the current transaction has changed."""
         changes = self.get_changes()
-        return {*changes.sent, *changes.actions.all_paths} if changes else set()
+        return {*changes.sent, *changes.actions.all_paths}
 
     @property
     def actions(self):
@@ -331,7 +351,7 @@ class IndexProcessor(threading.local):
 
     def index(self, obj, attributes=None):
         """Queue the values of the given indexes, or a complete document without them."""
-        if not self.active:
+        if not self.active or not belongs_to_site(obj):
             return
         uuid, path = self._uuid_path(obj)
         attributes = set(attributes or ())
@@ -398,7 +418,7 @@ class IndexProcessor(threading.local):
             with site(portal):
                 self._put_back(changes)
         except ComponentLookupError:
-            log.warning('The aborted transaction removed the site. Check its Typesense collection.')
+            log.warning("The aborted transaction removed the site. Check its Typesense collection.")
 
     def send_changes(self):
         """Send everything that has changed in this transaction so far.
@@ -479,7 +499,7 @@ class IndexProcessor(threading.local):
     def _find_object(self, uuid, paths):
         """Return the object with this document id and its path, it can have moved."""
         for path in paths:
-            obj = api.portal.get().unrestrictedTraverse(path, None)
+            obj = site_object(path)
             if obj is not None and self._uuid_path(obj) == (uuid, path):
                 return obj, path
         return None, next(iter(paths))

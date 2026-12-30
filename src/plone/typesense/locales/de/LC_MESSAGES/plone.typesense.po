@@ -339,6 +339,14 @@ msgstr "Typesense-API-Schlüssel (Admin)"
 msgid "Typesense request failed. Contact the server administrator."
 msgstr "Die Typesense-Anfrage ist fehlgeschlagen. Wenden Sie sich an die Serveradministration."
 
+#: ../upgrades/5.zcml:10
+msgid "Remove server-managed Typesense settings"
+msgstr "Serverseitig verwaltete Typesense-Einstellungen entfernen"
+
+#: ../upgrades/5.zcml:11
+msgid "Delete legacy credentials, connection destinations and collection names from the Plone registry."
+msgstr "Alte Zugangsdaten, Verbindungsziele und Sammlungsnamen aus der Plone-Registry löschen."
+
 msgid "Typesense is not configured for this site."
 msgstr "Typesense ist für diese Website nicht konfiguriert."
 

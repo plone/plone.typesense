@@ -167,9 +167,9 @@ class TestChangesWithoutTheQueue(TransactionTestCase):
 
     def test_rebuilding_the_catalog(self):
         self.server.document_by_id(IUUID(self.page))["Title"] = "Wrong"
-        old = self.server.resolve("content")
+        old = self.connector.current_collection
         self.catalog.manage_catalogRebuild()
-        self.assertNotEqual(old, self.server.resolve("content"))
+        self.assertNotEqual(old, self.connector.current_collection)
         self.flush()
         self.assertEqual("Bagel with cheese", self.document(self.page)["Title"])
 
@@ -517,7 +517,7 @@ class TestSynchronize(TransactionTestCase):
         records.uids[path] = 4711
         records.paths[4711] = path
         transactions.commit()
-        documents = self.server.documents[self.server.resolve("content")]
+        documents = self.server.documents[self.connector.current_collection]
         documents["pretzel"] = {"id": "pretzel", "path": path}
         documents["orphan"] = {"id": "orphan", "path": "/plone/orphan"}
         self.assertEqual(1, maintenance.synchronize()["orphans"])
@@ -540,7 +540,7 @@ class TestSynchronize(TransactionTestCase):
 
 class TestRebuild(TransactionTestCase):
     def test_a_rejected_document_keeps_the_old_collection(self):
-        old = self.server.resolve("content")
+        old = self.connector.current_collection
         remember_unsent(self.catalog, {IUUID(self.toast): {"/plone/toast"}})
         self.reject(self.page)
         with (
@@ -548,7 +548,7 @@ class TestRebuild(TransactionTestCase):
             self.assertRaisesRegex(TypesenseError, "1 documents"),
         ):
             maintenance.rebuild()
-        self.assertEqual(old, self.server.resolve("content"))
+        self.assertEqual(old, self.connector.current_collection)
         self.assertEqual(["bagel"], self.ids(Title="cheese"))
         self.assert_waiting(self.toast)
 
@@ -585,7 +585,7 @@ class TestRebuild(TransactionTestCase):
         replacement = {"index": index, "use_collection": use_collection}[step]
         with mock.patch.object(self.connector, step, replacement):
             rebuild()
-        public = self.find_public(self.server.resolve("content"))
+        public = self.find_public(self.connector.current_collection)
         self.assertNotIn(IUUID(self.page), public)
         self.assertIn(IUUID(self.portal.news), public)
 
@@ -626,6 +626,6 @@ class TestRebuild(TransactionTestCase):
         self.assertEqual(["pretzel"], self.ids(Title="pretzel"))
         maintenance.reindex_site()
         self.assertEqual(["pretzel"], self.ids(Title="pretzel"))
-        self.assertIn(IUUID(self.toast), self.find_public(self.server.resolve("content")))
+        self.assertIn(IUUID(self.toast), self.find_public(self.connector.current_collection))
         self.flush()
         self.assert_waiting()

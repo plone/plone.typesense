@@ -44,7 +44,7 @@ from plone.typesense.read_permissions import get_private_fields
 from plone.typesense.read_permissions import remember_removed_fields
 from plone.typesense.scoped_search import _generate_scoped_key
 from plone.typesense.scoped_search import generate_scoped_search_key
-from plone.typesense.testing import PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
+from plone.typesense.testing import PLONE_TYPESENSE_REAL_FIXTURE, PLONE_TYPESENSE_REAL_FUNCTIONAL_TESTING
 from plone.typesense.testing import real_typesense_available
 from plone.typesense.tests.test_read_permissions import MODEL
 from plone.typesense.text import WORDS_PER_PART
@@ -96,7 +96,7 @@ class RealTypesenseBase(unittest.TestCase):
         return self.connector.get_client()
 
     def collection(self):
-        return self.client().collections[self.connector.collection_base_name]
+        return self.client().collections[self.connector.current_collection]
 
     def raw_search(self, **params):
         params.setdefault("query_by", "SearchableText")
@@ -412,16 +412,16 @@ class TestScopedKey(RealTypesenseBase):
             self.portal[name].reindexObjectSecurity()
         self.flush()
 
-        self.collection_name = self.connector.collection_base_name
-        self.admin = self.connector.get_client()
+        self.admin = PLONE_TYPESENSE_REAL_FIXTURE.admin
         self.parent = self.admin.keys.create({
             "description": "plone.typesense test",
             "actions": ["documents:search"],
-            "collections": [".*"],
+            "collections": [f'^{self.connector.collection_base_name}-[1-9][0-9]*$'],
         })
         self.addCleanup(lambda: self.admin.keys[self.parent["id"]].delete())
-        self.set_registry(search_api_key=self.parent["value"])
+        PLONE_TYPESENSE_REAL_FIXTURE.configure(search_key=self.parent['value'])
         maintenance.reindex_site()
+        self.collection_name = self.connector.current_collection
         self.flush()
 
     def tearDown(self):
@@ -541,16 +541,10 @@ class TestScopedKey(RealTypesenseBase):
         self.admin.collections[name].documents.create(document)
         search = {"q": "*", "query_by": "Title", "per_page": 250}
         browser = self.browser()
-        responses = [
-            browser.collections[name].documents.search(search),
-            *browser.multi_search.perform({"searches": [{**search, "collection": name}]}, {})[
-                "results"
-            ],
-        ]
-        for response in responses:
-            paths = {hit["document"]["path"] for hit in response["hits"]}
-            self.assertIn("/plone/public", paths)
-            self.assertNotIn("/other/public", paths)
+        with self.assertRaises(typesense.exceptions.RequestUnauthorized):
+            browser.collections[name].documents.search(search)
+        with self.assertRaises(typesense.exceptions.RequestUnauthorized):
+            browser.multi_search.perform({'searches': [{**search, 'collection': name}]}, {})
 
     def test_a_changed_or_expired_key_is_useless(self):
         self.as_user("jane")
@@ -619,14 +613,14 @@ class TestPrivateFieldsInTheBrowser(RealTypesenseBase):
         remember_removed_fields(self.catalog, get_private_fields())
 
     def test_a_hit_names_them_and_nobody_can_guess_them(self):
-        keys = self.connector.get_client().keys
+        keys = PLONE_TYPESENSE_REAL_FIXTURE.admin.keys
         parent = keys.create({
             "description": "plone.typesense test",
             "actions": ["documents:search"],
             "collections": [".*"],
         })
         self.addCleanup(lambda: keys[parent["id"]].delete())
-        name = self.connector.collection_base_name
+        name = self.connector.current_collection
         documents = typesense.Client({
             "nodes": [self.connector.get_client().config.nodes[0].url()],
             "api_key": generate_scoped_search_key(parent["value"], name),
@@ -708,7 +702,7 @@ class TestWritePath(RealTypesenseBase):
         before = self.collection().retrieve()["name"]
         maintenance.reindex_site()
         self.assertNotEqual(before, self.collection().retrieve()["name"])
-        names = {collection["name"] for collection in self.client().collections.retrieve()}
+        names = {collection["name"] for collection in PLONE_TYPESENSE_REAL_FIXTURE.admin.collections.retrieve()}
         self.assertNotIn(before, names)
         self.assertEqual(["Kept"], self.titles(self.catalog(Title="kept")))
 
@@ -772,7 +766,8 @@ class TestWritePath(RealTypesenseBase):
         ids = maintenance.typesense_uids(self.connector)
         self.connector.update([{"id": id_, "required": "yes"} for id_ in ids])
         dropped, required = {"name": "required", "drop": True}, {"name": "required", "type": "string"}
-        self.collection().update({"fields": [dropped, required]})
+        admin_collection = PLONE_TYPESENSE_REAL_FIXTURE.admin.collections[self.connector.current_collection]
+        admin_collection.update({"fields": [dropped, required]})
         with self.assertLogs("plone.typesense", "ERROR"):
             api.content.transition(page, "retract")
             page.reindexObject()
@@ -784,7 +779,7 @@ class TestWritePath(RealTypesenseBase):
             self.assertEqual([], self.titles(self.catalog(Title="aardvark", **query)))
 
         login(self.portal, TEST_USER_NAME)
-        self.collection().update({"fields": [dropped]})
+        admin_collection.update({"fields": [dropped]})
         self.make("other", "Other")
         self.flush()
         self.assertEqual("private", stored.retrieve()["review_state"])
@@ -801,7 +796,7 @@ class TestUnknownDocuments(RealTypesenseBase):
         self.flush()
         documents = self.collection().documents
         known = documents[api.content.get_uuid(doc)].retrieve()
-        documents.upsert({**known, "id": "unknown", "path": "/plone/unknown"})
+        self.connector.index([{**known, 'id': 'unknown', 'path': '/plone/unknown'}])
         brains = self.catalog.unrestrictedSearchResults(SearchableText="superposition")
         (brain,) = [brain for brain in brains if brain.getPath() == "/plone/unknown"]
         self.assertEqual("Aardvark", brain.Title)

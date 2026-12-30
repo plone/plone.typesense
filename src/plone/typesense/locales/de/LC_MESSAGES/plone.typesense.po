@@ -336,6 +336,24 @@ msgstr "Typesense-API-Schlüssel (Admin)"
 
 #: ../controlpanels/typesense_controlpanel/form.py:42
 #: ../profiles/default/controlpanel.xml
+msgid "Typesense request failed. Contact the server administrator."
+msgstr "Die Typesense-Anfrage ist fehlgeschlagen. Wenden Sie sich an die Serveradministration."
+
+msgid "Typesense is not configured for this site."
+msgstr "Typesense ist für diese Website nicht konfiguriert."
+
+msgid "Unsupported Typesense schema."
+msgstr "Nicht unterstütztes Typesense-Schema."
+
+msgid "Unexpected Typesense collection."
+msgstr "Unerwartete Typesense-Sammlung."
+
+msgid "Typesense collection not found."
+msgstr "Typesense-Sammlung nicht gefunden."
+
+msgid "Browser search is not configured for this site."
+msgstr "Die Browsersuche ist für diese Website nicht konfiguriert."
+
 msgid "Typesense Controlpanel"
 msgstr "Typesense-Einstellungen"
 

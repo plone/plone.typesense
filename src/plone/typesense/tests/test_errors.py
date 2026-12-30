@@ -69,8 +69,8 @@ class TestGermanTexts(unittest.TestCase):
         for error in (MissingDocuments(4), IrreplaceableIndexes(["UID"])):
             self.assertIsInstance(error, ValueError)
 
-    def test_other_errors_stay_as_they_are(self):
-        self.assertEqual("broken", get_error_text(RuntimeError("broken"), None))
+    def test_backend_diagnostics_are_not_shown_to_users(self):
+        self.assertNotIn('secret', get_error_text(RuntimeError('secret'), None))
 
     def test_no_text_is_missing(self):
         template = (LOCALES / "plone.typesense.pot").read_text().splitlines()

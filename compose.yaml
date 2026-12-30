@@ -1,10 +1,11 @@
-version: '3.4'
+# Development only. Use plone-typesense install-server for a managed host.
 services:
   typesense:
     image: docker.io/typesense/typesense:30.2
-    restart: on-failure
     ports:
-      - "8108:8108"
+      - "127.0.0.1:${TYPESENSE_PORT:-8108}:8108"
+    environment:
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:?Set TYPESENSE_API_KEY in a private .env}
     volumes:
       - ./typesense-data:/data
-    command: '--data-dir /data --api-key=xyz --enable-cors'
+    command: ["--data-dir=/data"]

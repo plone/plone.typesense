@@ -5,6 +5,7 @@ from BTrees.OOBTree import OOBTree
 from BTrees.OOBTree import OOTreeSet
 from contextlib import contextmanager
 from DateTime import DateTime
+from functools import partial
 from plone import api
 from plone.app.uuid.utils import uuidToObject
 from plone.indexer.interfaces import IIndexableObject
@@ -33,8 +34,10 @@ from types import SimpleNamespace
 from weakref import WeakSet
 from ZODB.POSException import ConflictError
 from zope.component import getUtility
+from zope.component.hooks import site
 from zope.component import queryMultiAdapter
 from zope.interface import implementer
+from zope.interface.interfaces import ComponentLookupError
 
 import threading
 import transaction
@@ -156,9 +159,9 @@ class IndexProcessor(threading.local):
     _ts_connector = None
     _paused = False
 
-    def __init__(self):
-        #: Search results that have not loaded all of their pages yet.
-        self.open_results = WeakSet()
+    @property
+    def open_results(self):
+        return self._site_state()[1]
 
     @property
     def ts_connector(self):
@@ -297,12 +300,22 @@ class IndexProcessor(threading.local):
 
     # -- collect the changes of a transaction
 
-    def get_changes(self):
-        """Return the changes of the current transaction, or None if there are none."""
+    def _site_state(self):
+        current = transaction.get()
         try:
-            return transaction.get().data(self)
+            sites = current.data(self)
         except KeyError:
-            return None
+            sites = {}
+            current.set_data(self, sites)
+        path = api.portal.get().getPhysicalPath()
+        if path not in sites:
+            changes = TransactionChanges()
+            sites[path] = changes, WeakSet()
+            current.addAfterAbortHook(self._restore_site, (api.portal.get(), changes))
+        return sites[path]
+
+    def get_changes(self):
+        return self._site_state()[0]
 
     def get_changed_ids(self):
         """Return the ids of all documents that the current transaction has changed."""
@@ -313,12 +326,7 @@ class IndexProcessor(threading.local):
     def actions(self):
         """The changes to send before the next search or the commit."""
         changes = self.get_changes()
-        if changes is None:
-            changes = TransactionChanges()
-            current = transaction.get()
-            current.set_data(self, changes)
-            current.addAfterAbortHook(self._put_back, (changes,))
-        changes.register(self._before_commit)
+        changes.register(partial(self._before_commit, api.portal.get()))
         return changes.actions
 
     def index(self, obj, attributes=None):
@@ -377,11 +385,20 @@ class IndexProcessor(threading.local):
 
     # -- send them
 
-    def _before_commit(self):
-        self.get_changes().hooked = False
-        # Items can still be waiting in the queue of portal_catalog.
-        processQueue()
-        self.send_changes()
+    def _before_commit(self, portal):
+        with site(portal):
+            self.get_changes().hooked = False
+            processQueue()
+            self.send_changes()
+
+    def _restore_site(self, portal, changes):
+        if not changes.sent:
+            return
+        try:
+            with site(portal):
+                self._put_back(changes)
+        except ComponentLookupError:
+            log.warning('The aborted transaction removed the site. Check its Typesense collection.')
 
     def send_changes(self):
         """Send everything that has changed in this transaction so far.
@@ -391,7 +408,7 @@ class IndexProcessor(threading.local):
         Searches hide them, and they are sent with one of the next changes.
         """
         changes = self.get_changes()
-        if changes is None or not (changes.actions or changes.outdated) or not self.active:
+        if not (changes.actions or changes.outdated) or not self.active:
             return
         with self.paused():
             try:
@@ -469,8 +486,6 @@ class IndexProcessor(threading.local):
 
     def _put_back(self, changes):
         """Undo what Typesense has learned about an aborted transaction."""
-        if not changes.sent:
-            return
         message = "Typesense keeps documents of an aborted transaction, run @@typesense-sync: %r"
         try:
             # Another transaction can have changed the same content in the meantime.

@@ -2,6 +2,13 @@
 
 ## 1.0.0a1 (unreleased)
 
+- **Breaking change, profile 5:** provision per-site credentials outside Plone before upgrading.
+  The upgrade removes old keys and connection records. Revoke old keys and rebuild each site.
+  Neither the registry nor global environment keys control the destination any more.
+- Ship the optional `plone-typesense install-server` and `provision` commands with the wheel.
+  Separate data, alias and opt-in browser keys. Check numbered targets before using them and
+  keep pending index changes separate when a transaction spans multiple sites.
+
 - Return the same results as `portal_catalog`. Before, a search could miss content, find too much
   or ignore a criterion: tokenized filters let the user `jdoe` see what only `j.doe` may see, and
   comments, content without a date and dates in lists were not indexed at all.
@@ -28,7 +35,7 @@
   does not replace the old collection if Typesense rejects a document.
 - Changes that do not use the indexing queue reach Typesense, such as a reindex of single indexes
   in the ZMI.
-- Saving a changed collection name or schema rebuilds the collection. Before, it left an empty one.
+- Saving a changed schema rebuilds the collection. Before, it left an empty one.
   The button "clear and rebuild" works.
 - `@@typesense-search` only shows what the user may see. It takes nothing but indexes, sorting and
   batching from the browser. Before, everybody could find expired content with `show_inactive`.

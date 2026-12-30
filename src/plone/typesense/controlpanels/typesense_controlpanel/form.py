@@ -85,7 +85,9 @@ class TypesenseControlpanel(RegistryEditForm):
     @button.buttonAndHandler(_("test connection"), name="test_connection")
     def handle_test_connection(self, action):
         try:
-            healthy = getUtility(ITypesenseConnector).get_client().operations.is_healthy()
+            connector = getUtility(ITypesenseConnector)
+            connector.test_connection()
+            healthy = connector.get_client().operations.is_healthy()
         except Exception as error:
             text = get_error_text(error, self.request)
             self._show(_("Typesense error: ${error}", mapping={"error": text}), "error")

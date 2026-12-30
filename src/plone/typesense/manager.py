@@ -101,7 +101,7 @@ class TypesenseManager:
         """
         if not self.enabled:
             return False
-        return bool(self.connector.get_api_key)
+        return self.connector.configured
 
     @property
     def collection_name(self) -> str:
@@ -187,10 +187,10 @@ class TypesenseManager:
         """
         self._send_changes()
         connector = self.connector
-        name = connector.collection_base_name
-        searches = [{**SEARCH_DEFAULTS, **search, "collection": name} for search in searches]
-        log.debug("Typesense searches: %r", searches)
         with connector.request() as client:
+            name = connector.current_collection
+            searches = [{**SEARCH_DEFAULTS, **search, "collection": name} for search in searches]
+            log.debug("Typesense searches: %r", searches)
             responses = client.multi_search.perform({"searches": searches}, {})
         for response in responses["results"]:
             if "error" in response:
@@ -217,7 +217,7 @@ class TypesenseManager:
     def get_document(self, hit: dict) -> dict:
         """Return the document of a hit without its full text."""
         connector = self.connector
-        documents = connector.get_client().collections[connector.collection_base_name].documents
+        documents = connector.get_client().collections[connector.current_collection].documents
         try:
             return documents[hit["id"]].retrieve({"exclude_fields": "SearchableText"})
         except Exception:  # NOQA W0703 - the hit itself is good enough
@@ -314,7 +314,7 @@ class TypesenseManager:
         if filter_by:
             params["filter_by"] = filter_by
         with connector.request() as client:
-            documents = client.collections[connector.collection_base_name].documents
+            documents = client.collections[connector.current_collection].documents
             exported = documents.export(params)
         yield from decode_export(exported)
 

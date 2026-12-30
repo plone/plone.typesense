@@ -4,8 +4,8 @@
 .venv/bin/python -m pytest
 ```
 
-That is **633 passed, 72 skipped**. 70 of the skips are the tests that need a real
-Typesense server, 2 need optional PDF and Word libraries; everything else runs against an in-process fake
+The real-server and Docker tests are opt-in. Two tests need optional PDF and Word libraries.
+Most integration tests run against an in-process fake
 (`src/plone/typesense/tests/fake_typesense.py`) that speaks the Typesense wire
 protocol, evaluates `filter_by` and `sort_by`, and validates collection schemas
 and documents against the rules Typesense documents.
@@ -28,41 +28,29 @@ The fake proves what Plone sends and that it satisfies the rules Typesense
 trusting a release, run the suite against one.
 
 ```sh
-./start-typesense.sh          # needs docker or podman
-
-TYPESENSE_TEST_SERVER=1 .venv/bin/python -m pytest
+./start-typesense.sh .venv/bin/python -m pytest -q
+# Include the separate Docker provisioning contract on a Docker host:
+PLONE_TYPESENSE_TEST_DOCKER=1 ./start-typesense.sh .venv/bin/python -m pytest -q
 ```
 
-That is **702 passed, 2 skipped**, run on 2026-12-28 against Typesense 30.1.
-Do it again before a release: a fake cannot tell you that a real server has
-started rejecting something.
+The helper starts Typesense 30.2 with Docker or Podman on a random loopback port,
+passes `TYPESENSE_TEST_SERVER=1`, `TYPESENSE_PORT` and a temporary bootstrap key
+only to the test command, then removes the container. Never use a persistent server:
+tests create keys and replace collections. The real layer issues restricted application
+keys for `plone-test-content` and uses private test files. Without explicit test inputs
+it makes no connection. These variables are **not** Plone connection settings.
 
-The server does not have to be local. Point the layer wherever it is:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `TYPESENSE_TEST_SERVER` | unset | Must be set, or the real-server tests skip |
-| `TYPESENSE_HOST` | `localhost` | |
-| `TYPESENSE_PORT` | `8108` | |
-| `TYPESENSE_PROTOCOL` | `http` | |
-| `TYPESENSE_API_KEY` | `xyz` | An **admin** key; the tests create and drop collections |
-| `TYPESENSE_COLLECTION` | `plone-typesense-test` | Dropped and recreated by every test |
+For interactive development run `./start-typesense.sh` without arguments. Keep that
+terminal open. In a separate shell set `work` to the printed private directory and run:
 
 ```sh
-TYPESENSE_TEST_SERVER=1 TYPESENSE_HOST=my-host TYPESENSE_API_KEY=secret \
-    .venv/bin/python -m pytest src/plone/typesense/tests/test_real_typesense_contract.py -v
+.venv/bin/plone-typesense provision --deployment dev --site-path /Plone --site-slug plone \
+  --env-file "$work/.env" --credentials "$work/typesense.json"
+export PLONE_TYPESENSE_CREDENTIALS="$work/typesense.json"
 ```
 
-The tests skip rather than fail if the server does not answer, so setting
-`TYPESENSE_TEST_SERVER=1` in a shell profile is safe.
-
-> **The collection is dropped between tests.** Never point these at a
-> collection you care about. `TYPESENSE_COLLECTION` defaults to a name nothing
-> else should be using.
-
-The same variables also feed the add-on itself at runtime: host, port, protocol
-and the API key fall back to `TYPESENSE_*` when the control panel leaves them
-blank, so a container image needs no GenericSetup profile of its own.
+Start the non-systemd Plone worker from this shell. Never source the bootstrap `.env`
+into Plone. Stop the worker before pressing Ctrl-C in the server terminal.
 
 ### What the real-server suite covers
 
@@ -75,7 +63,7 @@ blank, so a container image needs no GenericSetup profile of its own.
   that Typesense and `portal_catalog` return the same documents for the same
   query. See below.
 
-Verified against **Typesense 0.25.2**.
+Verified against **Typesense 30.2**.
 
 ## Measuring, rather than testing
 
@@ -86,8 +74,8 @@ both engines return the same documents, that a rebuild indexes everything —
 and prints the rest.
 
 ```sh
-TYPESENSE_TEST_SERVER=1 TYPESENSE_BENCH_DOCS=10000 \
-    TYPESENSE_BENCH_ITERATIONS=8 .venv/bin/python -m pytest -s \
+TYPESENSE_BENCH_DOCS=10000 TYPESENSE_BENCH_ITERATIONS=8 \
+    ./start-typesense.sh .venv/bin/python -m pytest -s \
     src/plone/typesense/tests/test_real_typesense_timing.py
 ```
 

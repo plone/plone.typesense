@@ -101,7 +101,7 @@ def typesense_uids(connector=None):
 
 def _export(fields, connector=None):
     connector = connector or get_connector()
-    documents = connector.get_client().collections[connector.collection_base_name].documents
+    documents = connector.get_client().collections[connector.current_collection].documents
     exported = documents.export({"include_fields": fields})
     return decode_export(exported)
 

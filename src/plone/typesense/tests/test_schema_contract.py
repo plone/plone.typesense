@@ -226,9 +226,7 @@ class TestConnectionErrorsAreReported(TypesenseEndToEndBase):
     def test_a_bad_api_key_is_reported_as_a_typesense_error(self):
         from plone.typesense.global_utilities.typesense import TypesenseError
 
-        api.portal.set_registry_record(
-            "plone.typesense.typesense_controlpanel.port", "1"
-        )
+        self.configure(port=1)
         self.connector.data.client = None
 
         with self.assertRaises(TypesenseError):

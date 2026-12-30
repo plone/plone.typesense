@@ -5,22 +5,12 @@ this key each user can only find items that a search in Plone shows them as well
 
 ## Setup
 
-1. Create a key that can only search. Typesense refuses keys for users that are made from an admin
-   key.
-
-   ```sh
-   curl https://search.example.com/keys -H "X-TYPESENSE-API-KEY: $ADMIN_KEY" -d '{
-     "description": "Search from the browser",
-     "actions": ["documents:search"],
-     "collections": ["content", "content-.*"]
-   }'
-   ```
-
-   Replace `content` with the name of your collection.
-2. Enter it as "Typesense search-only API key" in the control panel.
-3. Browsers have to reach Typesense, with HTTPS if the site uses it. Start it with
-   `--enable-cors=true --cors-domains=https://www.example.com`, the addresses of your site. The admin
-   key must stay in Plone.
+1. Browser access is off by default. Have the operator [provision the site](../README.md#one-server-separate-credentials-for-each-site)
+   with `--browser-search` (also `--rotate` for an existing entry). This puts a separate
+   `documents:search` parent in `search_key`, restricted to this site's numbered collections.
+   Restart all workers and rebuild. Never give Plone the bootstrap key.
+2. Provide an HTTPS search endpoint with CORS restricted to your site. The packaged loopback
+   service is not a public endpoint. Do not expose administrative routes.
 
 ## Searching
 
@@ -36,7 +26,8 @@ const { hits } = await (
 ).json();
 ```
 
-Get a new key before `expires_at`, and after the user has logged in or out.
+Get a new key and collection before `expires_at`, after login or logout, and after a rebuild
+if the old numbered collection has disappeared.
 
 Typesense also finds words with typos. For the same matches as in Plone, set `prefix=false`,
 `num_typos=0` and `drop_tokens_threshold=0`.
@@ -58,7 +49,7 @@ whatever else the browser asks for.
   them. If it rejects the change or does not answer, Plone and new keys hide the item right away,
   but a key that somebody already has still finds the old document until it expires.
 
-Leave the search-only API key empty if this delay is not acceptable, for example on a site with
+Do not enable browser search if this delay is not acceptable, for example on a site with
 confidential content. Then no browser gets a key, and all searches go through Plone.
 
 A user can find out whether another user or group, whose id they know, may see an item that they
@@ -114,17 +105,15 @@ an older version of this package has built.
 1. Delete the search-only key in Typesense if nobody may use an old key for up to 15 minutes. This
    locks out all browsers at once.
 
-   ```sh
-   curl https://search.example.com/keys/$KEY_ID -X DELETE -H "X-TYPESENSE-API-KEY: $ADMIN_KEY"
-   ```
+   Have the operator revoke the parent ID (`DELETE /keys/<id>`) with a trusted admin client.
 
 2. Install the new schema, together with an upgrade step that removes the index, the metadata
    column and the searchable mark of the field. The import fails if something is left.
 3. Run "Clear and Rebuild" of `portal_catalog` in the Management Interface. It removes the old
    values from the full text and from the metadata, and also fills a new collection in Typesense.
    The old collection is deleted.
-4. Search for an old value in Plone. If nothing is found, create a new search-only key and enter it
-   in the control panel.
+4. Search for an old value in Plone. If nothing is found, have the operator rotate the keys,
+   restart workers and retire any remaining old keys.
 
 Until step 3 is done, a search in Plone can still find the item by the old value, as in any Plone
 site. Close the site for visitors if that is not acceptable. Backups and snapshots of Typesense

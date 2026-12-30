@@ -334,7 +334,7 @@ class TestAFieldBecomesPrivate(ExposedFieldsBase):
         self.person.salary = "geheim93"
         self.person.reindexObject()
         self.flush()
-        api.portal.set_registry_record(f"{PREFIX}.search_api_key", "search-key-12345")
+        self.configure(search_key='search-key-12345')
         maintenance.rebuild()
         self.assertEqual("geheim93", self.document()["income"])
         self.assertIn("geheim93", " ".join(self.document()["SearchableText"]))

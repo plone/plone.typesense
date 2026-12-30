@@ -337,6 +337,24 @@ msgstr ""
 
 #: ../controlpanels/typesense_controlpanel/form.py:42
 #: ../profiles/default/controlpanel.xml
+msgid "Typesense request failed. Contact the server administrator."
+msgstr ""
+
+msgid "Typesense is not configured for this site."
+msgstr ""
+
+msgid "Unsupported Typesense schema."
+msgstr ""
+
+msgid "Unexpected Typesense collection."
+msgstr ""
+
+msgid "Typesense collection not found."
+msgstr ""
+
+msgid "Browser search is not configured for this site."
+msgstr ""
+
 msgid "Typesense Controlpanel"
 msgstr ""
 

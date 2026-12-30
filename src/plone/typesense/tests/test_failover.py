@@ -27,7 +27,7 @@ from plone.app.testing import setRoles
 from zope.component import getUtility
 
 from plone.typesense.global_utilities.typesense import ITypesenseConnector
-from plone.typesense.testing import PLONE_TYPESENSE_FUNCTIONAL_TESTING
+from plone.typesense.testing import PLONE_TYPESENSE_FUNCTIONAL_TESTING, TestCredentials
 from plone.typesense.tests.fake_typesense import FakeTypesenseServer
 
 
@@ -63,14 +63,9 @@ class FailoverBase(unittest.TestCase):
                 node.start()
             node.reset()
 
-        api.portal.set_registry_record(f"{PREFIX}.host", "127.0.0.1")
-        api.portal.set_registry_record(f"{PREFIX}.port", str(self.node_a.port))
-        api.portal.set_registry_record(f"{PREFIX}.protocol", "http")
-        api.portal.set_registry_record(
-            f"{PREFIX}.additional_nodes", f"127.0.0.1:{self.node_b.port}:http"
+        TestCredentials(self.addCleanup).configure(
+            self.node_a.port, additional_nodes=[f'http://127.0.0.1:{self.node_b.port}']
         )
-        api.portal.set_registry_record(f"{PREFIX}.api_key", self.node_a.api_key)
-        api.portal.set_registry_record(f"{PREFIX}.collection", "content")
         api.portal.set_registry_record(f"{PREFIX}.num_retries", self.num_retries)
         api.portal.set_registry_record(
             f"{PREFIX}.healthcheck_interval_seconds", self.healthcheck_interval
@@ -86,7 +81,6 @@ class FailoverBase(unittest.TestCase):
     def tearDown(self):
         api.portal.set_registry_record(f"{PREFIX}.enabled", False)
         api.portal.set_registry_record(f"{PREFIX}.raise_search_exception", False)
-        api.portal.set_registry_record(f"{PREFIX}.additional_nodes", "")
         self.connector.data.client = None
         transaction.abort()
 

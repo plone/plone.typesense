@@ -1,19 +1,19 @@
+import json
+import re
+import threading
 from contextlib import contextmanager
 from time import monotonic
 
 import httpx
-import json
-import os
-import threading
+from zope.interface import Interface, implementer
 
 import typesense
 from plone import api
 from plone.typesense import _, log
 from plone.typesense.catalogindex import replaced_indexes
+from plone.typesense.credentials import site_credentials
 from plone.typesense.filters import TypesenseFilterBuilder
 from plone.typesense.mapping import MappingAdapter
-from zope.interface import Interface, implementer
-
 
 #: Seconds, not milliseconds — it is passed straight to the client as
 #: ``connection_timeout_seconds``.
@@ -34,7 +34,7 @@ class TypesenseError(Exception):
         self.exit_status = exit_status
 
     def __str__(self):
-        return "<TypesenseError %r %d>" % (self.reason, self.exit_status)
+        return f"<TypesenseError {self.reason!r} {self.exit_status}>"
 
 
 class TypesenseUnavailable(TypesenseError):
@@ -98,37 +98,31 @@ class TypesenseConnector:
                 api.portal.get_registry_record("plone.typesense.typesense_controlpanel.enabled")
                 or replaced_indexes(api.portal.get_tool("portal_catalog"))
             )
-        except Exception:  # NOQA W0703 - no site, or the add-on is not installed
+        except Exception:
             return False
+
+    def _credentials(self):
+        credentials = site_credentials("/".join(api.portal.get().getPhysicalPath()))
+        if credentials is None:
+            raise TypesenseError(_("Typesense is not configured for this site."))
+        return credentials
+
+    @property
+    def configured(self):
+        return site_credentials("/".join(api.portal.get().getPhysicalPath())) is not None
+
+    @property
+    def search_key(self):
+        return self._credentials().get("search_key")
 
     @property
     def collection_base_name(self):
-        return api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.collection"
-        )
-
-    @property
-    def get_api_key(self):
-        """The admin API key, from the registry or the environment.
-
-        ``TYPESENSE_API_KEY`` wins when the control panel leaves it blank, so
-        a key never has to be committed to a GenericSetup profile.
-        """
-        try:
-            key = api.portal.get_registry_record(
-                "plone.typesense.typesense_controlpanel.api_key"
-            )
-        except api.exc.InvalidParameterError as e:
-            log.warning(f"could not load Typesense API key from registry: {e}")
-            key = None
-        return key or os.environ.get("TYPESENSE_API_KEY") or None
+        return self._credentials()["alias"]
 
     def _setting(self, name, default):
         """One control panel record, falling back to ``default``."""
         try:
-            value = api.portal.get_registry_record(
-                f"plone.typesense.typesense_controlpanel.{name}"
-            )
+            value = api.portal.get_registry_record(f"plone.typesense.typesense_controlpanel.{name}")
         except (api.exc.InvalidParameterError, KeyError):
             return default
         return default if value is None else value
@@ -149,71 +143,16 @@ class TypesenseConnector:
         return int(self._setting("healthcheck_interval_seconds", 60))
 
     @property
-    def get_additional_nodes(self):
-        return self._setting("additional_nodes", "") or ""
-
-    def _parse_additional_nodes(self):
-        """Parse the extra cluster nodes, one ``host:port:protocol`` per line.
-
-        A malformed line is skipped with a warning rather than taken as a
-        reason to refuse the whole connection: losing one node of a cluster
-        must not take the site's search offline.
-        """
-        nodes = []
-        for line in self.get_additional_nodes.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = [p.strip() for p in line.split(":")]
-            if len(parts) != 3 or not all(parts):
-                log.warning(
-                    "Ignoring malformed Typesense node %r: expected "
-                    "host:port:protocol.",
-                    line,
-                )
-                continue
-            host, port, protocol = parts
-            try:
-                port = int(port)
-            except ValueError:
-                log.warning(
-                    "Ignoring Typesense node %r: %r is not a port number.",
-                    line,
-                    port,
-                )
-                continue
-            nodes.append({"host": host, "port": port, "protocol": protocol})
-        return nodes
-
-    def _connection_setting(self, name, env_var, default):
-        """A connection setting: registry first, then environment, then default.
-
-        The environment fallback is what makes a container image work with no
-        GenericSetup profile of its own.
-        """
-        return self._setting(name, "") or os.environ.get(env_var) or default
-
-    @property
     def get_timeout(self):
         return self._setting("timeout", DEFAULT_TIMEOUT_SECONDS)
 
     @property
-    def get_host(self):
-        return self._connection_setting("host", "TYPESENSE_HOST", "localhost")
-
-    @property
-    def get_port(self):
-        return self._connection_setting("port", "TYPESENSE_PORT", "8108")
-
-    @property
-    def get_protocol(self):
-        return self._connection_setting("protocol", "TYPESENSE_PROTOCOL", "http")
-
-    @property
     def get_ts_schema(self):
-        return api.portal.get_registry_record(
-            "plone.typesense.typesense_controlpanel.ts_schema"
-        )
+        schema = self._setting("ts_schema", {})
+        # References allow cross-site joins and cascading deletes. Embeds can call remote APIs.
+        if any({"reference", "embed"} & field.keys() for field in schema.get("fields", [])):
+            raise TypesenseError(_("Unsupported Typesense schema."))
+        return schema
 
     def get_client(self):
         """Return the Typesense client of this thread for the current settings.
@@ -222,29 +161,21 @@ class TypesenseConnector:
         which is why the resilience settings belong here rather than in
         wrapper code.
         """
-        api_key = self.get_api_key
-        if not api_key:
-            raise ValueError(_("No Typesense API key(s) configured"))
-        nodes = [
-            {
-                "host": self.get_host,  # Typesense Cloud: xxx.a1.typesense.net
-                "port": int(self.get_port),  # Typesense Cloud: 443
-                "protocol": self.get_protocol,  # Typesense Cloud: https
-            }
-        ]
-        nodes.extend(self._parse_additional_nodes())
+        credentials = self._credentials()
         config = {
-            "nodes": nodes,
-            "api_key": api_key,
+            "nodes": credentials["nodes"],
+            "api_key": credentials["index_key"],
             "connection_timeout_seconds": int(self.get_timeout) or DEFAULT_TIMEOUT_SECONDS,
             "num_retries": self.get_num_retries,
             "retry_interval_seconds": self.get_retry_interval_seconds,
             "healthcheck_interval_seconds": self.get_healthcheck_interval_seconds,
         }
         client = getattr(self.data, "client", None)
-        if client is None or self.data.config != config:
+        if client is None or self.data.config != config or self.data.credentials != credentials:
             client = self.data.client = typesense.Client(config)
             self.data.config = config
+            self.data.credentials = credentials
+            self.data.alias_client = None
         return client
 
     @contextmanager
@@ -268,34 +199,60 @@ class TypesenseConnector:
         self._unavailable = None
 
     def test_connection(self):
-        ts = self.get_client()
         try:
-            ts.collections.retrieve()
-        except typesense.exceptions.ObjectNotFound as exc:
-            raise TypesenseError(
-                _("Not Found - The requested resource is not found.")
-            ) from exc
+            target = self._get_current_aliased_collection_name()
+            self._collection_exists(target or self._get_next_aliased_collection_name())
         except typesense.exceptions.RequestUnauthorized as exc:
             raise TypesenseError(_("Unauthorized - Your API key is wrong.")) from exc
-        except typesense.exceptions.TypesenseClientError as exc:
-            raise TypesenseError(_("Unable to connect :") + "\n\n" + repr(exc)) from exc
-        except Exception as exc:  # noQA - a bad host/port never reaches the API
-            raise TypesenseError(_("Unable to connect :") + "\n\n" + repr(exc)) from exc
+        except NO_ANSWER as exc:
+            raise TypesenseUnavailable from exc
+
+    def _aliases(self):
+        # Typesense 30.2 does not scope alias management to a key's collections.
+        self.get_client()
+        if self.data.alias_client is None:
+            config = {**self.data.config, "api_key": self.data.credentials["alias_key"]}
+            self.data.alias_client = typesense.Client(config)
+        return self.data.alias_client.aliases
+
+    def _owned(self, name):
+        alias = self.collection_base_name
+        if not isinstance(name, str) or not re.fullmatch(rf"{alias}-[1-9][0-9]*", name):
+            raise TypesenseError(_("Unexpected Typesense collection."))
+        return name
 
     def _get_current_aliased_collection_name(self) -> str | None:
-        """Get the current aliased index name if any"""
-        ts = self.get_client()
+        name = self.collection_base_name
         try:
-            alias = ts.aliases[self.collection_base_name].retrieve()
+            alias = self._aliases()[name].retrieve()
         except typesense.exceptions.ObjectNotFound:
             return None
-        if "collection_name" in alias:
-            return alias["collection_name"]
-        return None
+        if alias.get("name") != name:
+            raise TypesenseError(_("Unexpected Typesense collection."))
+        return self._owned(alias.get("collection_name"))
 
-    def _get_next_aliased_collection_name(
-        self, aliased_index_name: str | None = None
-    ) -> str:
+    @property
+    def current_collection(self):
+        name = self._get_current_aliased_collection_name()
+        if not name:
+            raise TypesenseError(_("Typesense collection not found."))
+        # A numbered alias would redirect even a collection-restricted data key.
+        try:
+            self._aliases()[name].retrieve()
+        except typesense.exceptions.ObjectNotFound:
+            return name
+        raise TypesenseError(_("Unexpected Typesense collection."))
+
+    def _collection_exists(self, name):
+        try:
+            schema = self.get_client().collections[self._owned(name)].retrieve()
+        except typesense.exceptions.ObjectNotFound:
+            return False
+        if schema.get("name") != name:
+            raise TypesenseError(_("Unexpected Typesense collection."))
+        return True
+
+    def _get_next_aliased_collection_name(self, aliased_index_name: str | None = None) -> str:
         """Get the next aliased index name
 
         The next aliased collection name is based on the current aliased collection name.
@@ -308,15 +265,6 @@ class TypesenseConnector:
         if aliased_index_name:
             next_version = int(aliased_index_name.split("-")[-1]) + 1
         return f"{self.collection_base_name}-{next_version}"
-
-    def _ensure_collection(self) -> None:
-        """Ensure the collection exists, creating it if necessary."""
-        ts = self.get_client()
-        try:
-            ts.collections[self.collection_base_name].retrieve()
-        except typesense.exceptions.ObjectNotFound:
-            log.info(f"Collection '{self.collection_base_name}' not found, initializing.")
-            self.init_collection()
 
     def update(self, objects) -> list:
         """Change only the given fields of the documents, a field with None is removed.
@@ -343,9 +291,8 @@ class TypesenseConnector:
         if not objects:
             return []
         if collection is None:
-            self._ensure_collection()
-            collection = self.collection_base_name
-        documents = self.get_client().collections[collection].documents
+            collection = self.init_collection()
+        documents = self.get_client().collections[self._owned(collection)].documents
         log.debug("Bulk %s of %d documents.", action, len(objects))
         results = []
         for lines in self._split_requests(map(json.dumps, objects)):
@@ -361,7 +308,7 @@ class TypesenseConnector:
             results += answers
         return [
             (obj["id"], result)
-            for obj, result in zip(objects, results)
+            for obj, result in zip(objects, results, strict=True)
             if not result.get("success", False)
         ]
 
@@ -400,7 +347,9 @@ class TypesenseConnector:
     def delete(self, uids, collection=None) -> None:
         """Delete the documents with the given ids from the collection."""
         uids = [uid for uid in uids if uid]
-        collection = collection or self.collection_base_name
+        if not uids:
+            return
+        collection = self.current_collection if collection is None else self._owned(collection)
         documents = self.get_client().collections[collection].documents
         for start in range(0, len(uids), MAX_IDS_IN_URL):
             batch = uids[start : start + MAX_IDS_IN_URL]
@@ -411,12 +360,13 @@ class TypesenseConnector:
         """Drop all documents and start with an empty collection."""
         self.use_collection(self.create_collection())
 
-    def init_collection(self) -> None:
+    def init_collection(self) -> str:
         """Create the collection if it does not exist yet."""
-        try:
-            self.get_client().collections[self.collection_base_name].retrieve()
-        except typesense.exceptions.ObjectNotFound:
-            self.use_collection(self.create_collection())
+        name = self._get_current_aliased_collection_name()
+        if not name or not self._collection_exists(name):
+            name = self.create_collection()
+            self.use_collection(name)
+        return name
 
     def create_collection(self) -> str:
         """Create an empty collection with the current schema that no search uses yet."""
@@ -432,15 +382,24 @@ class TypesenseConnector:
     def use_collection(self, name: str) -> None:
         """Let all searches and changes use this collection, and drop the previous one."""
         previous = self._get_current_aliased_collection_name()
-        if previous is None:
-            # An alias has no effect as long as a collection has the same name.
-            self._drop_collection(self.collection_base_name)
-        self.get_client().aliases.upsert(self.collection_base_name, {"collection_name": name})
+        if name != self._get_next_aliased_collection_name(previous) or not self._collection_exists(
+            name
+        ):
+            raise TypesenseError(_("Unexpected Typesense collection."))
+        self._aliases().upsert(self.collection_base_name, {"collection_name": name})
         log.info("'%s' uses the collection '%s' now.", self.collection_base_name, name)
-        if previous not in (None, name):
+        if previous not in (None, name) and self.current_collection == name:
             self._drop_collection(previous)
 
+    def remove_collection(self):
+        target = self._get_current_aliased_collection_name()
+        if target and self._collection_exists(target):
+            self._aliases()[self.collection_base_name].delete()
+            self._drop_collection(target)
+
     def _drop_collection(self, name: str) -> bool:
+        if not self._collection_exists(name):
+            return False
         try:
             self.get_client().collections[name].delete()
         except typesense.exceptions.ObjectNotFound:

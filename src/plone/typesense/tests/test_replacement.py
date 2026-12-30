@@ -183,14 +183,14 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         self.assertEqual([], self.ids(Title="bagel"))
 
     def test_nothing_matches_when_typesense_is_down(self):
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
         with self.assertLogs("plone.typesense", "ERROR"):
             self.assertEqual([], self.ids(SearchableText="cheese", portal_type="Document"))
         self.assertEqual(["bagel", "toast"], self.ids(portal_type="Document"))
 
     def test_content_can_be_saved_when_typesense_is_down(self):
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
         with self.assertLogs("plone.typesense", "ERROR"):
             self.create("pretzel", "Pretzel")
@@ -198,15 +198,14 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         self.assertEqual(["pretzel"], self.ids(id="pretzel"))
 
     def test_changes_from_an_outage_are_sent_with_a_later_change(self):
-        port = api.portal.get_registry_record(f"{PREFIX}.port")
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
         with self.assertLogs("plone.typesense", "ERROR"):
             self.create("pretzel", "Pretzel")
             api.content.transition(self.page, "retract")
             api.content.delete(self.toast)
             self.flush()
-        api.portal.set_registry_record(f"{PREFIX}.port", port)
+        self.configure()
         self.flush()
         self.assertGreaterEqual(len(get_unsent(self.catalog)), 3)
         # Nobody finds outdated documents until then.
@@ -222,7 +221,7 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         self.assertEqual([], self.ids(Title="bagel"))
 
     def test_an_outage_does_not_delay_every_search(self):
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 1)
         with (
             self.assertLogs("plone.typesense", "ERROR"),
@@ -264,7 +263,7 @@ class TestReplacedTextIndexes(ReplacementTestCase):
         self.assertEqual(["bagel", "toast"], self.ids(SearchableText="cheese"))
 
     def test_uninstalling_restores_them(self):
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
         setup = api.portal.get_tool("portal_setup")
         setup.runAllImportStepsFromProfile("profile-plone.typesense:uninstall")
@@ -298,11 +297,17 @@ class TestReplacedOtherIndexes(ReplacementTestCase):
     def test_an_object_by_its_uid(self):
         self.assertEqual(self.page, api.content.get(UID=api.content.get_uuid(self.page)))
 
-    def test_a_link_is_resolved_with_one_request(self):
+    def test_a_link_needs_one_query_after_checking_the_alias_and_target(self):
         uid = api.content.get_uuid(self.page)
         before = len(self.server.requests)
         self.assertEqual("/".join(self.page.getPhysicalPath()), uuidToPhysicalPath(uid))
-        self.assertEqual(1, len(self.server.requests) - before)
+        self.assert_one_query(before)
+
+    def assert_one_query(self, before):
+        requests = self.server.requests[before:]
+        self.assertEqual(3, len(requests))
+        self.assertEqual('/aliases/dev-site-content', requests[0][1])
+        self.assertTrue(requests[1][1].startswith('/aliases/dev-site-content-'))
 
     def test_new_content_can_be_found_by_its_uid_right_away(self):
         page = self.create("pretzel", "Pretzel")
@@ -341,7 +346,7 @@ class TestReplacedOtherIndexes(ReplacementTestCase):
         self.assertEqual(set(self.replaced), replaced_indexes(self.catalog))
         self.assertEqual(["bagel"], self.ids(Subject="Zürich"))
 
-    def test_one_request_answers_all_criteria_zcatalog_sorts_by_position(self):
+    def test_one_query_after_checking_the_alias_answers_all_criteria(self):
         path = "/".join(self.portal.getPhysicalPath())
         before = len(self.server.requests)
         brains = self.catalog(
@@ -351,7 +356,7 @@ class TestReplacedOtherIndexes(ReplacementTestCase):
             sort_on="getObjPositionInParent",
         )
         self.assertEqual(["bagel", "toast"], [brain.getId for brain in brains])
-        self.assertEqual(1, len(self.server.requests) - before)
+        self.assert_one_query(before)
 
     def test_moving_a_folder(self):
         self.portal.portal_types["Folder"].global_allow = True
@@ -366,7 +371,7 @@ class TestReplacedOtherIndexes(ReplacementTestCase):
 
     def test_the_results_stay_visible_unsorted_when_typesense_is_down(self):
         restore_indexes(set(self.replaced) - {"sortable_title"})
-        api.portal.set_registry_record(f"{PREFIX}.port", "1")
+        self.configure(port=1)
         api.portal.set_registry_record(f"{PREFIX}.num_retries", 0)
         with self.assertLogs("plone.typesense", "ERROR"):
             found = self.ids(portal_type="Document", sort_on="sortable_title")

@@ -46,23 +46,16 @@ class TypesenseInfo(_TypesenseService):
         try:
             ts_client = ts_connector.get_client()
             healthy = ts_client.operations.is_healthy()
-            result["connection"] = {
-                "status": "ok" if healthy else "unhealthy",
-                "host": ts_connector.get_host,
-                "port": ts_connector.get_port,
-                "protocol": ts_connector.get_protocol,
-            }
-        except Exception as e:  # noQA - report any failure, do not raise
-            result["connection"] = {
-                "status": "error",
-                "message": str(e),
-            }
+            result["connection"] = {"status": "ok" if healthy else "unhealthy"}
+        except Exception:
+            result["connection"] = {"status": "error"}
             return result
 
         # Collection info
         collection_name = ts_connector.collection_base_name
         try:
-            collection_info = ts_client.collections[collection_name].retrieve()
+            target = ts_connector.current_collection
+            collection_info = ts_client.collections[target].retrieve()
             result["collection"] = {
                 "name": collection_name,
                 "num_documents": collection_info.get("num_documents", 0),
@@ -71,19 +64,9 @@ class TypesenseInfo(_TypesenseService):
                     "default_sorting_field", ""
                 ),
             }
-            # Try to get the aliased collection name
-            try:
-                aliased_name = ts_connector._get_current_aliased_collection_name()
-                if aliased_name:
-                    result["collection"]["aliased_name"] = aliased_name
-            except Exception:  # noQA - the alias is optional information
-                pass
-        except Exception as e:  # noQA - a missing collection is reportable
-            result["collection"] = {
-                "name": collection_name,
-                "status": "not_found",
-                "message": str(e),
-            }
+            result["collection"]["aliased_name"] = target
+        except Exception:
+            result["collection"] = {"name": collection_name, "status": "not_found"}
 
         return result
 
@@ -108,12 +91,12 @@ class TypesenseExtractData(_TypesenseService):
         try:
             data = processor.get_data(uid)
         except Exception as e:  # noqa: BLE001
-            log.exception(f"Error extracting data for UID {uid}")
+            log.error("Error extracting data: %s", type(e).__name__)
             self.request.response.setStatus(500)
             return {
                 "error": {
                     "type": "InternalServerError",
-                    "message": str(e),
+                    "message": get_error_text(e, self.request),
                 }
             }
 
@@ -176,7 +159,7 @@ class _MaintenanceService(_TypesenseService):
         except Exception as exc:  # noQA - the endpoint reports, never 500s raw
             # Not just typesense's own exceptions: an unreachable host fails
             # in the HTTP layer, well before the client can classify it.
-            log.exception("Error during %s", self.name)
+            log.error("Error during %s: %s", self.name, type(exc).__name__)
             self.request.response.setStatus(500)
             return {
                 "error": {

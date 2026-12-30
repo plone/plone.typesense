@@ -24,6 +24,7 @@
       directory="profiles/default"
       description="Installs the plone.typesense add-on."
       provides="Products.GenericSetup.interfaces.EXTENSION"
+      pre_handler=".upgrades.v5.remove_legacy_settings"
       post_handler=".setuphandlers.post_install"
       />
 
@@ -33,6 +34,7 @@
       directory="profiles/uninstall"
       description="Uninstalls the plone.typesense add-on."
       provides="Products.GenericSetup.interfaces.EXTENSION"
+      pre_handler=".upgrades.v5.remove_legacy_settings"
       post_handler=".setuphandlers.uninstall"
       />
 

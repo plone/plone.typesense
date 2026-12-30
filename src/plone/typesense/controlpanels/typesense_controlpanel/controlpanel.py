@@ -16,54 +16,6 @@ class ITypesenseControlpanel(Interface):
         required=False,
     )
 
-    collection = schema.TextLine(
-        title=_("Name of Typesense collection"),
-        default="content",
-        required=True,
-    )
-
-    api_key = schema.TextLine(
-        title=_("Typesense Admin API key"),
-        default="",
-        required=True,
-    )
-
-    host = schema.TextLine(
-        title=_(
-            "Typesense Host",
-        ),
-        description=_(
-            "",
-        ),
-        default="localhost",
-        required=False,
-        readonly=False,
-    )
-
-    port = schema.TextLine(
-        title=_(
-            "Typesense Port",
-        ),
-        description=_(
-            "",
-        ),
-        default="8108",
-        required=False,
-        readonly=False,
-    )
-
-    protocol = schema.TextLine(
-        title=_(
-            "Typesense Protocol",
-        ),
-        description=_(
-            "For Typesense Cloud or other external setups use https!",
-        ),
-        default="http",
-        required=False,
-        readonly=False,
-    )
-
     timeout = schema.Int(
         title=_(
             "Typesense connection timeout",
@@ -77,18 +29,6 @@ class ITypesenseControlpanel(Interface):
         default=10,
         # defaultFactory=get_default_timeout,
         readonly=False,
-    )
-
-    additional_nodes = schema.Text(
-        title=_(
-            u"Additional Typesense nodes",
-        ),
-        description=_(
-            u"One node per line as host:port:protocol. The client fails over "
-            u"between all nodes, so list the rest of the cluster here.",
-        ),
-        default=u"",
-        required=False,
     )
 
     num_retries = schema.Int(
@@ -249,19 +189,6 @@ class ITypesenseControlpanel(Interface):
         required=False,
         default=100,
         readonly=False,
-    )
-
-    search_api_key = schema.TextLine(
-        title=_(
-            u'Typesense search-only API key',
-        ),
-        description=_(
-            u'Optional. A search-only key is required by '
-            u'@@typesense-scoped-search-key, which hands browser clients a key '
-            u'scoped to their own permissions. Never put the admin key here.',
-        ),
-        default=u"",
-        required=False,
     )
 
     directives.widget(raise_search_exception=SingleCheckBoxBoolFieldWidget)

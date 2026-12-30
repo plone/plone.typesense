@@ -15,7 +15,7 @@ class TestUpgrade4(TypesenseEndToEndBase):
         self.flush()
 
     def upgrade(self):
-        self.setup.upgradeProfile("plone.typesense:default")
+        self.setup.upgradeProfile("plone.typesense:default", dest="4")
         self.assertEqual(
             ("4",), self.setup.getLastVersionForProfile("plone.typesense:default")
         )

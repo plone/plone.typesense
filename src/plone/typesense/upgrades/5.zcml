@@ -1,0 +1,15 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:genericsetup="http://namespaces.zope.org/genericsetup"
+    i18n_domain="plone.typesense">
+
+  <genericsetup:upgradeStep
+      source="4"
+      destination="5"
+      profile="plone.typesense:default"
+      title="Remove server-managed Typesense settings"
+      description="Delete legacy credentials, connection destinations and collection names from the Plone registry."
+      handler=".v5.remove_legacy_settings"
+      />
+
+</configure>

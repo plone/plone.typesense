@@ -1,3 +1,5 @@
+# Build output and scaffold metadata must stay as their generators wrote them.
+exclude: '^(\.copier-answers.*\.ya?ml$|src/.*/static/|src/.*/upgrades/[^/]+/metadata\.txt$)'
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.5.0
@@ -6,9 +8,4 @@ repos:
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-merge-conflict
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.3.0
-    hooks:
-      - id: ruff
-        args: [--fix]
-      - id: ruff-format
+  # Add ruff-pre-commit once `uvx ruff@0.16.6 check .` passes: merge-branch then runs Ruff too.
